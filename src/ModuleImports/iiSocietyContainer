@@ -36,6 +36,7 @@
 #if defined(IISDK_IMPORT_IISOCIETYCONTAINER_FILETREE)
 #include <FileTree.h>
 #include <DirectoryStorage.h>
+#include <SpaceStore.h>
 #include <FileRepository.h>
 #endif
 

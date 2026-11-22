@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     check(local && other && local->root!=other->root && local->identifier!=other->identifier,
           "apps did not receive independently identified containers");
     check(local->root==first/"Society.societycontainer" && fs::is_directory(local->root/"Files") &&
-          fs::is_directory(local->root/"Asset Library") && fs::exists(local->root/".society-drive.json"),
+          fs::is_directory(local->root/"Asset Library") && fs::is_directory(local->root/"Space") && fs::exists(local->root/".society-drive.json"),
           "the app container is not a complete Society package");
     const auto reopened=MobileStorage::prepare(first);
     check(reopened && reopened->identifier==local->identifier,"reopening replaced the container identity");
@@ -47,6 +47,12 @@ int main(int argc, char** argv) {
     const auto repeated=MobileStorage::migrate(*local,shared->root);
     check(repeated && repeated->copied==0 && repeated->already_present==2,
           "repeated migration duplicated files");
+    File::createDirectories(local->root/"Space");
+    File::create(local->root/"Space"/"spaces.sqlite3","session data");
+    check(!MobileStorage::migrate(*local,shared->root) &&
+          File::read(local->root/"Space"/"spaces.sqlite3")=="session data",
+          "migration silently omitted Space data");
+    check(File::remove(local->root/"Space"/"spaces.sqlite3"),"could not remove test Space data");
     const auto blocked_root=workspace/"blocked", blocked_target=workspace/"blocked-target";
     File::createDirectories(blocked_root); File::createDirectories(blocked_target);
     const auto blocked=MobileStorage::prepare(blocked_root), target=MobileStorage::prepare(blocked_target);

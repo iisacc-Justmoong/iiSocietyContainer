@@ -419,3 +419,5 @@ layout is preserved; see [Container Aliases](docs/ContainerAliases.md).
 - Human documentation: [documentation index](docs/README.md).
 - Structured agent documentation: [agent index](docs/agent-index.json).
 <!-- workspace-docs:readme:end -->
+
+Space sessions and their idea graphs are persisted by the Qt-free `SpaceStore` in the container’s `Space/` directory. See [Space storage](docs/Space.md) for the API, provenance and migration boundaries.

@@ -192,6 +192,12 @@ std::optional<SocietyDrive> SocietyDrive::create(const QString& directoryPath, Q
         return drive;
     }
 
+    const QString spaceRoot = root.filePath(QStringLiteral("Space"));
+    const QFileInfo spaceInfo(spaceRoot);
+    if ((spaceInfo.exists() || spaceInfo.isSymLink() || spaceInfo.isJunction()) && !isDirectDirectory(spaceRoot)) {
+        setError(error, QStringLiteral("The Space directory conflicts with an existing entry: %1").arg(spaceRoot));
+        return {};
+    }
     for (const auto section : allStoreSections()) {
         const QString path = sectionRoot(root.path(), section);
         if (path.isEmpty()) { setError(error, "The Society Files volume is unavailable."); return {}; }
@@ -221,6 +227,12 @@ std::optional<SocietyDrive> SocietyDrive::create(const QString& directoryPath, Q
             }
             createdDirectories.append(path);
         }
+    }
+    if (!QFileInfo::exists(spaceRoot)) {
+        if (!iiFileProvider::Directory().mkdir(spaceRoot)) {
+            rollback(); setError(error, QStringLiteral("The Space directory could not be created: %1").arg(spaceRoot)); return {};
+        }
+        createdDirectories.append(spaceRoot);
     }
     if (!detail::ensureModelLayout(modelsRoot, error, {}, &createdDirectories)) { rollback(); return {}; }
     if (!detail::migratePhotosLayout(root.path(), error, filesRoot)) { rollback(); return {}; }

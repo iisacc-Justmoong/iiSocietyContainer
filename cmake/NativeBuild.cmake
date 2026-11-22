@@ -16,6 +16,7 @@ install(TARGETS iiSocietyContainerFileTree iiSocietyContainerMaintenance iiSocie
 install(FILES FileTree.h DirectoryStorage.h StorageMaintenance.h FileRepository.h iiSocietyContainerExport.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES src/Index/InventoryIndex.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES docs/Space.md DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer/docs)
 install(FILES README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer)
 install(FILES docs/ManagedFiles.md docs/Models.md docs/FileTree.md docs/DirectoryStorage.md docs/StorageMaintenance.md docs/NativeBuild.md
     DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer/docs)

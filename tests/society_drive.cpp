@@ -196,6 +196,7 @@ public:
         CTEST_CHECK(drive->isValid());
         CTEST_CHECK(!drive->identifier().isEmpty());
         CTEST_COMPARE(drive->displayName(), QStringLiteral("Society"));
+        CTEST_CHECK(QFileInfo(QDir(workspace->path()).filePath("Space")).isDir());
         CTEST_COMPARE(drive->sections(), allStoreSections());
         for (const auto section : drive->sections()) {
             const auto path = drive->sectionPath(section);

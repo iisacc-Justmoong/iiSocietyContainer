@@ -29,3 +29,9 @@ target_link_libraries(native_mobile_storage PRIVATE iiSocietyContainer::MobileSt
 add_test(NAME NativeStorage.InstalledMobileStorage COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/../resource_runner.py" auto "${CMAKE_CURRENT_SOURCE_DIR}/../../resources"
     $<TARGET_FILE:native_mobile_storage> "@WORK@")
+
+add_executable(native_space_store ../space_store.cpp)
+target_link_libraries(native_space_store PRIVATE iiSocietyContainer::FileTree)
+add_test(NAME NativeStorage.InstalledSpaceStore COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/../resource_runner.py" auto "${CMAKE_CURRENT_SOURCE_DIR}/../../resources"
+    $<TARGET_FILE:native_space_store> "@WORK@")

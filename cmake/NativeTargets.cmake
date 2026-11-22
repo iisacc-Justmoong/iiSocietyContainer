@@ -8,7 +8,7 @@ endif()
 find_package(iiFileProviderCatalog 0.7.3 CONFIG REQUIRED)
 find_package(SQLite3 REQUIRED)
 add_library(iiSocietyContainerFileTree ${_library_type} FileTree.h FileTree.cpp DirectoryStorage.h DirectoryStorage.cpp FileRepository.h FileRepository.cpp src/ManagedOntologyProperties.h src/Index/InventoryIndex.h src/Index/InventoryIndex.cpp iiSocietyContainerExport.h)
-target_sources(iiSocietyContainerFileTree PRIVATE src/Storage/LogicalDisk.h src/Storage/LogicalDisk.cpp)
+target_sources(iiSocietyContainerFileTree PRIVATE src/Storage/LogicalDisk.h src/Storage/LogicalDisk.cpp src/Space/SpaceStore.h src/Space/SpaceStore.cpp)
 target_sources(iiSocietyContainerFileTree PRIVATE src/Cache/ModelCache.h src/Cache/ModelCache.cpp)
 add_library(iiSocietyContainer::FileTree ALIAS iiSocietyContainerFileTree)
 target_compile_features(iiSocietyContainerFileTree PUBLIC cxx_std_23)
@@ -17,12 +17,13 @@ target_include_directories(iiSocietyContainerFileTree PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/Storage>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/Index>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/Space>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/Cache>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 set_target_properties(iiSocietyContainerFileTree PROPERTIES EXPORT_NAME FileTree
     CXX_EXTENSIONS OFF VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
-install(FILES src/Storage/LogicalDisk.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES src/Storage/LogicalDisk.h src/Space/SpaceStore.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES src/Storage/MobileStorage.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES src/Cache/ModelCache.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
@@ -60,7 +61,7 @@ target_include_directories(iiSocietyContainerMaintenance PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(iiSocietyContainerFileTree PUBLIC iiFileProvider::Native iiFileProvider::Objects iiFileProvider::Catalog)
-target_link_libraries(iiSocietyContainerFileTree PRIVATE iiFileProvider::Temporary SQLite3::SQLite3 Threads::Threads)
+target_link_libraries(iiSocietyContainerFileTree PRIVATE iiFileProvider::Temporary iiJson::iiJson SQLite3::SQLite3 Threads::Threads)
 # Older clients link these provider symbols through FileTree. Preserve that
 # public ABI when the provider changes from static archives to shared dylibs.
 if(APPLE AND _library_type STREQUAL "SHARED")
@@ -108,3 +109,23 @@ if((APPLE OR UNIX) AND NOT EMSCRIPTEN)
     endforeach()
 endif()
 
+
+if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(iiSocietyContainerSpaceStoreTests tests/space_store.cpp)
+    target_link_libraries(iiSocietyContainerSpaceStoreTests PRIVATE iiSocietyContainer::FileTree)
+    add_test(NAME iiSocietyContainer.space_store COMMAND ${_society_test_runner}
+        $<TARGET_FILE:iiSocietyContainerSpaceStoreTests> @WORK@)
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(iiSocietyContainerSpaceTool src/Space/SpaceTool.cpp)
+    target_link_libraries(iiSocietyContainerSpaceTool PRIVATE iiSocietyContainer::FileTree)
+    set_target_properties(iiSocietyContainerSpaceTool PROPERTIES OUTPUT_NAME society-space)
+    install(TARGETS iiSocietyContainerSpaceTool RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES src/Space/space_store.py DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer/python)
+    if(BUILD_TESTING)
+        add_test(NAME iiSocietyContainer.space_python COMMAND ${_society_test_runner} "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/space_python.py" "${CMAKE_CURRENT_SOURCE_DIR}/src/Space/space_store.py"
+            $<TARGET_FILE:iiSocietyContainerSpaceTool> @WORK@)
+    endif()
+endif()

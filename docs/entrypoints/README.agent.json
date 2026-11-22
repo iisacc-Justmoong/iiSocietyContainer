@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "README.md",
-    "sha256": "4de6a84baa76bf846e9a89f0ae39e4629c0ea3b1e7925bdb4d67b41820b497c7",
-    "bytes": 40345,
-    "line_count": 421,
+    "sha256": "4b765410098267a749ef8a368d95499e0ecf3eb14d3dda4f10dbd0910ee384be",
+    "bytes": 40551,
+    "line_count": 423,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -1745,6 +1745,20 @@
       "start_line": 421,
       "end_line": 421,
       "raw": "<!-- workspace-docs:readme:end -->\n"
+    },
+    {
+      "id": "b000221",
+      "kind": "blank",
+      "start_line": 422,
+      "end_line": 422,
+      "raw": "\n"
+    },
+    {
+      "id": "b000222",
+      "kind": "paragraph",
+      "start_line": 423,
+      "end_line": 423,
+      "raw": "Space sessions and their idea graphs are persisted by the Qt-free `SpaceStore` in the container’s `Space/` directory. See [Space storage](docs/Space.md) for the API, provenance and migration boundaries.\n"
     }
   ],
   "outline": [

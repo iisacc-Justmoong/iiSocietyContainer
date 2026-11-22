@@ -28,7 +28,7 @@
       "document_id": "urn:iisacc:document:fb0b648680b3bd670c3f959335a7429418a48b90d1726c5d87ac1e91d2214134",
       "source": "README.md",
       "agent_json": "docs/entrypoints/README.agent.json",
-      "source_sha256": "4de6a84baa76bf846e9a89f0ae39e4629c0ea3b1e7925bdb4d67b41820b497c7",
+      "source_sha256": "4b765410098267a749ef8a368d95499e0ecf3eb14d3dda4f10dbd0910ee384be",
       "role": "overview"
     },
     {
@@ -240,6 +240,13 @@
       "agent_json": "docs/mirrors/platform/macos/README.agent.json",
       "source_sha256": "f34c5b8257b564b9f50f8be4294015cfd1fd172f8449e31a666711d59c34efbb",
       "role": "overview"
+    },
+    {
+      "document_id": "urn:iisacc:document:3a85e755d44d87a7a4c5b0a075f435962336a716b3dcdcdba8f41b954a3adbf7",
+      "source": "docs/Space.md",
+      "agent_json": "docs/Space.agent.json",
+      "source_sha256": "450ff7b9b55b3615b7e6e85d573bd4095259c858668ad576de65d0c14a69903f",
+      "role": "guide"
     }
   ],
   "layout": {
