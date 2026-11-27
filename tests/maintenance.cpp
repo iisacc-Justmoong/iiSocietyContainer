@@ -31,6 +31,50 @@ int main(int argc, char** argv) {
         auto report = StorageMaintenance::runOnce(root, identity);
         check(report.errors.empty() && report.tempRemoved == 0 && report.cacheRemoved == 0, "empty scan succeeds");
         check(!fs::exists(root / ".iisacc-temporary.lock") && !fs::exists(root / ".society-maintenance"), "empty scan creates no state or lock");
+        // The repository uses the same fixed directory for every identity;
+        // unknown legacy directories remain untouched until migration.
+        const auto provider = root / ".society-file-provider";
+        const auto package = provider / "store";
+        const auto other = provider / std::string(64, 'a');
+        write(provider / "snapshot-1-1/payload", "root staging");
+        write(package / "snapshot-2-1/payload", "package staging");
+        write(package / "snapshot-3-2/payload", "busy staging");
+        write(package / "snapshot-4-1/payload", "unknown child");
+        write(package / "snapshot-4-1/keep", "preserve all");
+        write(package / "snapshot-not-owned/payload", "preserve namesake");
+        write(provider / "snapshot-99-extra/payload", "preserve invalid root name");
+        write(other / "snapshot-5-1/payload", "other identity");
+        write(package / "objects.sqlite3", "committed history");
+        fs::create_directories(package / "snapshot-6-1");
+        test_support::create_symlink(other / "snapshot-5-1/payload", package / "snapshot-6-1/payload");
+        report = StorageMaintenance::runProviderSnapshotsOnce(root, "be1b5aa2-6219-45b5-b63a-70532d790027");
+        check(!report.errors.empty() && fs::exists(package / "snapshot-2-1/payload"),
+              "targeted cleanup rejects another container identity before touching snapshots");
+        const auto redirectedRoot = fixture / "redirected-provider.societycontainer";
+        const auto outsideProvider = fixture / "outside-provider";
+        manifest(redirectedRoot); write(outsideProvider / "snapshot-7-1/payload", "outside");
+        test_support::create_symlink(outsideProvider, redirectedRoot / ".society-file-provider", true);
+        report = StorageMaintenance::runProviderSnapshotsOnce(redirectedRoot, identity);
+        check(report.errors.empty() && report.tempRemoved == 0 && fs::exists(outsideProvider / "snapshot-7-1/payload"),
+              "targeted cleanup never follows a redirected provider parent");
+        {
+            TemporaryLease writer(package, TemporaryLease::Mode::Shared);
+            report = StorageMaintenance::runOnce(root, identity);
+            check(report.errors.empty() && report.tempRemoved == 1 && report.skippedBusy == 1,
+                  "provider root cleaned while active package snapshots are protected");
+            check(fs::exists(package / "snapshot-2-1/payload") && fs::exists(package / "snapshot-3-2/payload"),
+                  "active provider lease preserves every package snapshot");
+        }
+        report = StorageMaintenance::runOnce(root, identity);
+        check(report.errors.empty() && report.tempRemoved == 2 && report.bytesRemoved == 27,
+              "released provider snapshots are removed and reported");
+        check(!fs::exists(provider / "snapshot-1-1") && !fs::exists(package / "snapshot-2-1")
+              && !fs::exists(package / "snapshot-3-2"), "owned snapshot workspaces are removed");
+        check(fs::exists(package / "snapshot-4-1/payload") && fs::exists(package / "snapshot-4-1/keep")
+              && fs::exists(package / "snapshot-not-owned/payload") && fs::exists(other / "snapshot-5-1/payload")
+              && fs::exists(provider / "snapshot-99-extra/payload")
+              && fs::is_symlink(fs::symlink_status(package / "snapshot-6-1/payload"))
+              && fs::exists(package / "objects.sqlite3"), "unknown files, links, other identities, and committed history are preserved");
         const auto runtimeTemporary = root / ".society-runtime/tmp";
         fs::create_directories(runtimeTemporary);
         const auto job = runtimeTemporary / (std::string(".society-model-package-") + identity);

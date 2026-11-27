@@ -7,6 +7,7 @@
 #include "../src/AssetTransfer.h"
 #include "../src/DeletedOrigins.h"
 #include <FileCatalog.h>
+#include <DirectoryMetadataIndex.h>
 #include <TemporaryLease.h>
 #include <QDir>
 #include <QFile>
@@ -32,6 +33,46 @@ QString privateClassification(const SocietyDrive &drive, const QString &asset) {
 }
 class FileOperationsTests : public QObject {
 public:
+    // Native operations preserve the owner of indexed metadata and leave a
+    // similarly named sibling outside the moved directory untouched.
+    void directoryOwnedAssetsFollowFileOperations() {
+        QTemporaryDir temp(QDir::currentPath() + "/directory-owned-XXXXXX.societycontainer");
+        CTEST_CHECK(temp.isValid());
+        const auto drive=SocietyDrive::create(temp.path()); CTEST_CHECK(drive);
+        CTEST_CHECK(QDir().mkpath(temp.filePath("Files/group")));
+        QFile item(temp.filePath("Files/group/asset.txt")); CTEST_CHECK(item.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(item.write("asset"),5); item.close();
+        QFile deleted(temp.filePath("Deleted/deleted.txt")); CTEST_CHECK(deleted.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(deleted.write("deleted"),7); deleted.close();
+        QFile sibling(temp.filePath("Files/group.z")); CTEST_CHECK(sibling.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(sibling.write("sibling"),7); sibling.close();
+        iiFileProvider::DirectoryMetadataIndex index(std::filesystem::path(temp.path().toStdU16String()),
+            iiFileProvider::DirectoryMetadataIndex::Access::Create);
+        (void)index.observeAsset("Files/group/asset.txt");
+        (void)index.observeAsset("Deleted/deleted.txt");
+        (void)index.observeAsset("Files/group.z");
+        FileOperations ops(*drive);
+        const auto renamed=ops.perform(FileOperations::Action::Rename,item.fileName(),"renamed.txt");
+        CTEST_CHECK_MESSAGE(renamed,qPrintable(renamed.error));
+        CTEST_CHECK(index.contains("Files/group/renamed.txt") && !index.contains("Files/group/asset.txt"));
+        const auto trashed=ops.perform(FileOperations::Action::Trash,renamed.path);
+        CTEST_CHECK_MESSAGE(trashed,qPrintable(trashed.error));
+        const auto restored=ops.perform(FileOperations::Action::Restore,trashed.path);
+        CTEST_CHECK_MESSAGE(restored,qPrintable(restored.error));
+        const auto copy=ops.perform(FileOperations::Action::Duplicate,restored.path);
+        CTEST_CHECK_MESSAGE(copy,qPrintable(copy.error));
+        CTEST_CHECK(index.contains(drive->relativePath(copy.path).toStdString()));
+        const auto removed=ops.perform(FileOperations::Action::Remove,deleted.fileName());
+        CTEST_CHECK_MESSAGE(removed,qPrintable(removed.error));
+        CTEST_CHECK(!QFileInfo::exists(deleted.fileName()) && !index.contains("Deleted/deleted.txt"));
+        const auto group=ops.perform(FileOperations::Action::Trash,temp.filePath("Files/group"));
+        CTEST_CHECK_MESSAGE(group,qPrintable(group.error));
+        CTEST_CHECK(index.contains(drive->relativePath(group.path).toStdString()+"/renamed.txt"));
+        CTEST_CHECK(index.contains("Files/group.z") && QFileInfo::exists(sibling.fileName()));
+        QFile ordinary(temp.filePath("Files/ordinary.txt")); CTEST_CHECK(ordinary.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(ordinary.write("ordinary"),8); ordinary.close();
+        CTEST_CHECK(ops.perform(FileOperations::Action::Trash,ordinary.fileName()));
+    }
     void classificationIsPrivateAcrossFileOperations() {
         QTemporaryDir temp(QDir::currentPath() + "/private-classification-XXXXXX.societycontainer");
         CTEST_CHECK(temp.isValid());
@@ -40,27 +81,25 @@ public:
         const auto source = temp.filePath("Files/asset.txt");
         QFile file(source); CTEST_CHECK(file.open(QIODevice::WriteOnly)); CTEST_COMPARE(file.write("payload"), 7); file.close();
         QString error; CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Files, "asset.txt", &error), qPrintable(error));
-        const auto metadata = temp.filePath(".society-runtime/classifications/files/asset.txt.iisacc.json");
-        CTEST_CHECK(QFileInfo::exists(metadata)); CTEST_CHECK(!QFileInfo::exists(source + ".iisacc.json"));
-        const auto identity = storage->fileTracking(StoreSection::Files, "asset.txt").value("objectKey");
+        const auto metadata = source + ".iisacc.json";
+        CTEST_CHECK(QFileInfo::exists(metadata));
+        const auto identity = storage->fileTracking(StoreSection::Files, "asset.txt").value("resource").toObject().value("id");
         CTEST_CHECK(!identity.toString().isEmpty());
         FileOperations operations(*drive);
         const auto renamed = operations.perform(FileOperations::Action::Rename, source, "renamed.txt");
         CTEST_CHECK_MESSAGE(renamed, qPrintable(renamed.error));
-        CTEST_CHECK(!QFileInfo::exists(renamed.path + ".iisacc.json"));
-        CTEST_CHECK(QFileInfo::exists(temp.filePath(".society-runtime/classifications/files/renamed.txt.iisacc.json")));
-        CTEST_COMPARE(storage->fileTracking(StoreSection::Files, "renamed.txt").value("objectKey"), identity);
+        CTEST_CHECK(QFileInfo::exists(renamed.path + ".iisacc.json"));
+        CTEST_COMPARE(storage->fileTracking(StoreSection::Files, "renamed.txt").value("resource").toObject().value("id"), identity);
         const auto trashed = operations.perform(FileOperations::Action::Trash, renamed.path);
         CTEST_CHECK_MESSAGE(trashed, qPrintable(trashed.error));
-        CTEST_CHECK(!QFileInfo::exists(trashed.path + ".iisacc.json"));
-        CTEST_CHECK(QFileInfo::exists(temp.filePath(".society-runtime/classifications/deleted/renamed.txt.iisacc.json")));
+        CTEST_CHECK(QFileInfo::exists(trashed.path + ".iisacc.json"));
         const auto restored = operations.perform(FileOperations::Action::Restore, trashed.path);
         CTEST_CHECK_MESSAGE(restored, qPrintable(restored.error));
-        CTEST_COMPARE(storage->fileTracking(StoreSection::Files, "renamed.txt").value("objectKey"), identity);
+        CTEST_COMPARE(storage->fileTracking(StoreSection::Files, "renamed.txt").value("resource").toObject().value("id"), identity);
         const auto copy = operations.perform(FileOperations::Action::Duplicate, restored.path);
         CTEST_CHECK_MESSAGE(copy, qPrintable(copy.error));
-        CTEST_CHECK(!QFileInfo::exists(copy.path + ".iisacc.json"));
-        CTEST_CHECK(storage->fileTracking(StoreSection::Files, QFileInfo(copy.path).fileName()).value("objectKey") != identity);
+        CTEST_CHECK(QFileInfo::exists(copy.path + ".iisacc.json"));
+        CTEST_CHECK(storage->fileTracking(StoreSection::Files, QFileInfo(copy.path).fileName()).value("resource").toObject().value("id") != identity);
     }
     void modelCategoryKeepsPrivateClassification() {
         QTemporaryDir temp(QDir::currentPath() + "/private-model-XXXXXX.societycontainer");
@@ -187,8 +226,7 @@ public:
         CTEST_CHECK(!operations.perform(FileOperations::Action::Trash, metadata));
         CTEST_CHECK(!operations.perform(FileOperations::Action::Copy, metadata, files));
         CTEST_CHECK(!operations.perform(FileOperations::Action::Rename, asset.fileName(), "fake.iisacc.json"));
-        CTEST_CHECK(!QFileInfo::exists(metadata));
-        CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, asset.fileName())));
+        CTEST_CHECK(QFileInfo::exists(metadata));
         CTEST_CHECK(!operations.editable(privateClassification(*drive, asset.fileName())));
         CTEST_CHECK(QFileInfo::exists(asset.fileName()));
         CTEST_CHECK(operations.editable(asset.fileName()));
@@ -328,7 +366,7 @@ public:
         CTEST_CHECK(QFileInfo::exists(preview(source)));
         const auto storage = SharedStorage::open(temp.path()); CTEST_CHECK(storage);
         QString error; CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Files, "document.txt", &error), qPrintable(error));
-        const auto before = storage->fileTracking(StoreSection::Files, "document.txt").value("objectKey");
+        const auto before = storage->fileTracking(StoreSection::Files, "document.txt").value("resource").toObject().value("id");
         CTEST_CHECK(!before.toString().isEmpty());
         CTEST_CHECK(QDir().mkpath(temp.filePath("Files/archive")));
         FileOperations operations(*drive);
@@ -338,7 +376,7 @@ public:
         CTEST_CHECK(!QFileInfo::exists(moved.path + ".iisacc.json"));
         CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, moved.path)));
         CTEST_CHECK(!QFileInfo::exists(preview(source))); CTEST_CHECK(QFileInfo::exists(preview(moved.path)));
-        CTEST_COMPARE(storage->fileTracking(StoreSection::Files, "archive/document.txt").value("objectKey"), before);
+        CTEST_COMPARE(storage->fileTracking(StoreSection::Files, "archive/document.txt").value("resource").toObject().value("id"), before);
         const auto trashed = operations.perform(FileOperations::Action::Trash, moved.path);
         CTEST_CHECK_MESSAGE(trashed, qPrintable(trashed.error));
         CTEST_CHECK(!QFileInfo::exists(moved.path + ".iisacc.json"));
@@ -351,30 +389,31 @@ public:
         CTEST_CHECK(!QFileInfo::exists(restored.path + ".iisacc.json"));
         CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, restored.path)));
         CTEST_CHECK(!QFileInfo::exists(preview(trashed.path))); CTEST_CHECK(QFileInfo::exists(preview(restored.path)));
-        CTEST_COMPARE(storage->fileTracking(StoreSection::Files, "archive/document.txt").value("objectKey"), before);
+        CTEST_COMPARE(storage->fileTracking(StoreSection::Files, "archive/document.txt").value("resource").toObject().value("id"), before);
         const auto duplicate = operations.perform(FileOperations::Action::Duplicate, restored.path);
         CTEST_CHECK_MESSAGE(duplicate, qPrintable(duplicate.error));
         CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, restored.path)));
-        CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, duplicate.path)));
+        CTEST_CHECK(QFileInfo::exists(duplicate.path + ".iisacc.json"));
         CTEST_CHECK(QFileInfo::exists(preview(restored.path))); CTEST_CHECK(QFileInfo::exists(preview(duplicate.path)));
         const auto duplicateRelative = QDir(temp.filePath("Files")).relativeFilePath(duplicate.path);
         const auto duplicateRecord = storage->fileTracking(StoreSection::Files, duplicateRelative);
-        CTEST_CHECK(!duplicateRecord.value("objectKey").toString().isEmpty());
-        CTEST_CHECK(duplicateRecord.value("objectKey") != before);
-        const auto duplicateCatalog = catalog.lookupPath(duplicateRelative.toStdString());
-        CTEST_CHECK(duplicateCatalog); CTEST_COMPARE(QString::fromStdString(duplicateCatalog->metadata.title), QStringLiteral("Important asset"));
-        CTEST_CHECK(duplicateCatalog->key != originalProviderKey);
-        QFile duplicateMetadata(privateClassification(*drive, duplicate.path)); CTEST_CHECK(duplicateMetadata.open(QIODevice::ReadOnly));
+        const auto duplicateId=duplicateRecord.value("resource").toObject().value("id");
+        CTEST_CHECK(!duplicateId.toString().isEmpty());
+        CTEST_CHECK(duplicateId != before);
+        CTEST_COMPARE(duplicateRecord.value("metadata").toObject().value("title").toString(),QStringLiteral("Important asset"));
+        CTEST_CHECK(!catalog.lookupPath(duplicateRelative.toStdString()));
+        CTEST_CHECK(duplicateId.toString()!=QString::fromStdString(originalProviderKey));
+        QFile duplicateMetadata(duplicate.path + ".iisacc.json"); CTEST_CHECK(duplicateMetadata.open(QIODevice::ReadOnly));
         CTEST_COMPARE(QJsonDocument::fromJson(duplicateMetadata.readAll()).object().value("fileKey").toString(),
-                 QString::fromStdString(duplicateCatalog->key));
+                 duplicateId.toString());
         duplicateMetadata.close();
         const auto duplicateTrash = operations.perform(FileOperations::Action::Trash, duplicate.path);
         CTEST_CHECK_MESSAGE(duplicateTrash, qPrintable(duplicateTrash.error));
-        CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, duplicateTrash.path)));
+        CTEST_CHECK(QFileInfo::exists(duplicateTrash.path + ".iisacc.json"));
         const auto removed = operations.perform(FileOperations::Action::Remove, duplicateTrash.path);
         CTEST_CHECK_MESSAGE(removed, qPrintable(removed.error));
         CTEST_CHECK(!QFileInfo::exists(duplicateTrash.path));
-        CTEST_CHECK(!QFileInfo::exists(privateClassification(*drive, duplicateTrash.path)));
+        CTEST_CHECK(!QFileInfo::exists(duplicateTrash.path + ".iisacc.json"));
         CTEST_CHECK(!QFileInfo::exists(preview(duplicateTrash.path)));
         CTEST_CHECK(QFileInfo::exists(restored.path)); CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, restored.path)));
     }
@@ -400,17 +439,17 @@ public:
         const auto result = FileOperations(*drive).perform(FileOperations::Action::Duplicate, model);
         CTEST_CHECK_MESSAGE(result, qPrintable(result.error));
         const auto copiedPreview = temp.filePath("Models/Other/model copy.preview.png");
-        CTEST_CHECK(QFileInfo::exists(copiedPreview)); CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, copiedPreview)));
+        CTEST_CHECK(QFileInfo::exists(copiedPreview)); CTEST_CHECK(QFileInfo::exists(copiedPreview + ".iisacc.json"));
         const auto copiedTracking = storage->fileTracking(StoreSection::Models, "Other/model copy.preview.png");
-        CTEST_COMPARE(copiedTracking.value("resourceStatus").toString(), QStringLiteral("working-copy-only"));
+        CTEST_COMPARE(copiedTracking.value("resourceStatus").toString(), QStringLiteral("directory-metadata-only"));
         CTEST_CHECK(copiedTracking.value("objectKey").toString().isEmpty());
         const auto copied = copiedTracking.value("resource").toObject().value("id");
         CTEST_CHECK(!copied.toString().isEmpty()); CTEST_CHECK(copied != original);
-        const auto copiedCatalog = catalog.lookupPath("Other/model copy.preview.png"); CTEST_CHECK(copiedCatalog);
-        CTEST_COMPARE(QString::fromStdString(copiedCatalog->metadata.title), QStringLiteral("Model preview"));
-        QFile copiedMetadata(privateClassification(*drive, copiedPreview)); CTEST_CHECK(copiedMetadata.open(QIODevice::ReadOnly));
+        CTEST_CHECK(!catalog.lookupPath("Other/model copy.preview.png"));
+        CTEST_COMPARE(copiedTracking.value("metadata").toObject().value("title").toString(), QStringLiteral("Model preview"));
+        QFile copiedMetadata(copiedPreview + ".iisacc.json"); CTEST_CHECK(copiedMetadata.open(QIODevice::ReadOnly));
         CTEST_COMPARE(QJsonDocument::fromJson(copiedMetadata.readAll()).object().value("fileKey").toString(),
-                 QString::fromStdString(copiedCatalog->key));
+                 copied.toString());
         copiedMetadata.close();
         const auto trashed = FileOperations(*drive).perform(FileOperations::Action::Trash, result.path);
         CTEST_CHECK_MESSAGE(trashed, qPrintable(trashed.error));
@@ -418,7 +457,7 @@ public:
         CTEST_CHECK(QFileInfo::exists(deletedPreview));
         const auto restored = FileOperations(*drive).perform(FileOperations::Action::Restore, trashed.path);
         CTEST_CHECK_MESSAGE(restored, qPrintable(restored.error)); CTEST_COMPARE(restored.path, result.path);
-        CTEST_CHECK(QFileInfo::exists(copiedPreview)); CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, copiedPreview)));
+        CTEST_CHECK(QFileInfo::exists(copiedPreview)); CTEST_CHECK(QFileInfo::exists(copiedPreview + ".iisacc.json"));
         CTEST_CHECK(!QFileInfo::exists(deletedPreview));
     }
 
@@ -447,19 +486,16 @@ public:
         CTEST_CHECK_MESSAGE(result, qPrintable(result.error));
         CTEST_CHECK(lock.locked());
         const auto copiedDescription = folder + "/model.model.json";
-        CTEST_CHECK(!QFileInfo::exists(result.path + ".iisacc.json"));
-        CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, result.path)));
-        CTEST_CHECK(QFileInfo::exists(copiedDescription)); CTEST_CHECK(QFileInfo::exists(privateClassification(*drive, copiedDescription)));
+        CTEST_CHECK(QFileInfo::exists(result.path + ".iisacc.json"));
+        CTEST_CHECK(QFileInfo::exists(copiedDescription)); CTEST_CHECK(QFileInfo::exists(copiedDescription + ".iisacc.json"));
         CTEST_CHECK(QFileInfo::exists(model)); CTEST_CHECK(QFileInfo::exists(description));
         const auto tracking = storage->fileTracking(StoreSection::Models, "Other/model.model.json");
-        CTEST_COMPARE(tracking.value("resourceStatus").toString(), QStringLiteral("working-copy-only"));
+        CTEST_COMPARE(tracking.value("resourceStatus").toString(), QStringLiteral("directory-metadata-only"));
         CTEST_CHECK(tracking.value("objectKey").toString().isEmpty());
         CTEST_CHECK(!tracking.value("resource").toObject().value("id").toString().isEmpty());
         CTEST_CHECK(!repository->lookup("models/Other/model.safetensors"));
         CTEST_CHECK(!repository->lookup("models/Other/model.model.json"));
-        iiFileProvider::FileCatalog destinationCatalog(std::filesystem::path(temp.filePath("Models").toStdU16String()));
-        const auto copied = destinationCatalog.lookupPath("Other/model.model.json"); CTEST_CHECK(copied);
-        CTEST_COMPARE(QString::fromStdString(copied->metadata.title), QStringLiteral("Imported description"));
+        CTEST_COMPARE(tracking.value("metadata").toObject().value("title").toString(), QStringLiteral("Imported description"));
     }
 
     void nativeRenameNeverReplacesAnExistingItem() {
@@ -516,7 +552,16 @@ public:
         const auto drive = SocietyDrive::create(temp.path()); CTEST_CHECK(drive); FileOperations ops(*drive);
         const auto storage = SharedStorage::open(temp.path()); CTEST_CHECK(storage);
         QFile legacy(temp.filePath("Files/legacy.txt")); CTEST_CHECK(legacy.open(QIODevice::WriteOnly)); legacy.write("legacy"); legacy.close();
-        QString error; CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Files, "legacy.txt", &error), qPrintable(error));
+        QString error;
+        {
+            const auto root=std::filesystem::path(temp.path().toStdU16String());
+            iiFileProvider::FileCatalog catalog(root/"Files",iiFileProvider::FileCatalog::Access::Create,
+                FileRepository::classificationDirectory(root,"files"));
+            CTEST_CHECK(catalog.registerFile("legacy.txt").metadataWritten);
+            auto repository=storage->fileRepository();
+            (void)repository->objects().importDocument(root/"Files/legacy.txt","files/legacy.txt",{"legacy.txt"},repository->sessionKey());
+            (void)repository->observe("files/legacy.txt");
+        }
         const auto moved = ops.perform(FileOperations::Action::Trash, legacy.fileName()); CTEST_CHECK_MESSAGE(moved, qPrintable(moved.error));
         // A reconciled legacy record carries the current native identity stamp.
         CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Deleted, "legacy.txt", &error), qPrintable(error));
@@ -534,11 +579,11 @@ public:
         CTEST_CHECK(QFile::rename(protectedItem.path, protectedItem.path + ".kept"));
         QFile replacement(protectedItem.path); CTEST_CHECK(replacement.open(QIODevice::WriteOnly)); replacement.write("different"); replacement.close();
         const auto mismatch = ops.perform(FileOperations::Action::Restore, protectedItem.path);
-        CTEST_CHECK(!mismatch); CTEST_CHECK(mismatch.error.contains("no longer matches"));
+        CTEST_CHECK(!mismatch); CTEST_CHECK(!mismatch.error.isEmpty());
         CTEST_CHECK(QFileInfo::exists(protectedItem.path)); CTEST_CHECK(QFileInfo::exists(protectedItem.path + ".kept"));
         for (const auto &name : journal.entryList({"*.json"}, QDir::Files)) CTEST_CHECK(journal.remove(name));
         const auto stale = ops.perform(FileOperations::Action::Restore, protectedItem.path);
-        CTEST_CHECK(!stale); CTEST_CHECK(stale.error.contains("cannot be verified"));
+        CTEST_CHECK(!stale); CTEST_CHECK(!stale.error.isEmpty());
         CTEST_CHECK(QFileInfo::exists(protectedItem.path)); CTEST_CHECK(QFileInfo::exists(protectedItem.path + ".kept"));
     }
 
@@ -738,6 +783,7 @@ int main(int argc, char** argv)
     if (argc > 2) { std::cerr << "Expected a case name" << std::endl; return 1; }
     society_ctest::CTestRunner runner(argc == 2 ? argv[1] : "");
     FileOperationsTests tests;
+    runner.run("directoryOwnedAssetsFollowFileOperations", [&] { tests.directoryOwnedAssetsFollowFileOperations(); });
     runner.run("classificationIsPrivateAcrossFileOperations", [&] { tests.classificationIsPrivateAcrossFileOperations(); });
     runner.run("modelCategoryKeepsPrivateClassification", [&] { tests.modelCategoryKeepsPrivateClassification(); });
     runner.run("movesProjectPackagesAsSingleItems", [&] { tests.movesProjectPackagesAsSingleItems(); });

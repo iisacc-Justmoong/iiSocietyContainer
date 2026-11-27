@@ -32,6 +32,10 @@ public:
     /// preserve the existing contents and UUID.
     [[nodiscard]] static std::optional<SocietyDrive> open(
         const QString& directoryPath, QString* error = nullptr);
+    /// Inspect an existing current-layout drive without upgrading its layout
+    /// or registering maintenance. Legacy layouts requiring an upgrade fail.
+    [[nodiscard]] static std::optional<SocietyDrive> inspect(
+        const QString& directoryPath, QString* error = nullptr);
 
     /// After authenticated host selection, adopt its logical drive identity.
     /// The caller owns migration of contents; the section paths stay local.
@@ -70,7 +74,10 @@ public:
                                             FileTree::Options options = {}) const;
 
 private:
-    SocietyDrive(QString root, QString identifier);
+    /// Share validation between normal open and side-effect-free inspection.
+    [[nodiscard]] static std::optional<SocietyDrive> openImpl(
+        const QString& directoryPath, QString* error, bool allowChanges);
+    SocietyDrive(QString root, QString identifier, bool monitor = true);
     QString m_rootPath;
     QString m_identifier;
 };

@@ -27,6 +27,27 @@ int main(int argc, char **argv) try {
         if (!resource || resource->replicas.size() != 1 || resource->attributes.at("project") != "example" ||
             repository.findResourceAttribute("project", "example").files.size() != 1)
             throw std::runtime_error("installed resource API failed");
+        iiFileProvider::FileMetadata metadata;
+        metadata.title = "Installed verified";
+        (void)repository.observe(file.path, metadata);
+        iiFileProvider::FileFilter filter;
+        filter.text = "verified";
+        if (repository.search("files", filter).files.size() != 1)
+            throw std::runtime_error("installed classification search failed");
+        // Keep the original inode alive while another independent file takes
+        // its path, as an atomic editor save would do.
+        const auto path = root / "Files" / "cover.txt", held = root / "held-cover.txt";
+        native::Presentation::cancelPending(path);
+        fs::rename(path, held);
+        native::File::create(path, "independent replacement");
+        if (!repository.search("files", filter).files.empty() ||
+            !repository.findResourceAttribute("project", "example").files.empty())
+            throw std::runtime_error("installed search exposed the previous path occupant");
+        fs::remove(path);
+        fs::rename(held, path);
+        if (repository.search("files", filter).files.size() != 1 ||
+            repository.findResourceAttribute("project", "example").files.size() != 1)
+            throw std::runtime_error("installed search did not recover the original occupant");
         repository.endSession();
     }
     native::Presentation::cancelPending(root);

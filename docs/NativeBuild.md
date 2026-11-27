@@ -9,7 +9,7 @@ C++23 컴포넌트다. 각 호출자가 자신의 샌드박스 경로를 제공�
 컨테이너 경로와 식별자를 반환하고, `migrate(container, destination)`는 복사·기존
 파일·충돌 수를 반환한다. 대상은 미리 유효성을 확인한 Society 컨테이너여야 하며,
 원본은 삭제하지 않는다. 네이티브 오류는 `MobileStorageError`로 전달한다. 모바일 앱은
-이 도구를 실행하지 않고 정적 C++ API를 직접 링크한다.
+이 도구를 실행하지 않고 정적 C++ API를 직접 링크한다. 소스 트리의 독립 `MobileStorage` CMake 타깃도 `#include <iiSocietyContainer>`와 모바일 API 선택 정의를 소비자에게 제공한다.
 
 `FileTree` and `Maintenance` are C++23 components. They use the native
 iiFileProvider API, SQLite, temporary leases, and platform APIs. They do not discover,

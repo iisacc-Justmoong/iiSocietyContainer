@@ -22,15 +22,13 @@ traversal and never decode every listed original.
 and host projection. It is blocking and should execute on a GUI's I/O worker.
 The `iiFileProvider.FileInformation` schema-1 document includes:
 
-| Field | Content |
-| --- | --- |
-| `container`, `path` | Pinned container identity and logical section-relative key; no native host path |
-| `details` | Name, extension, detected MIME type, original byte size, nanosecond modification time, format-specific properties |
-| `preview` | Kind, MIME type, dimensions, base64 bytes and SHA-256, using the provider's 512-pixel bounded representation |
-| `sourceVersion`, `embedded` | Source-bound presentation version and actual native-attribute publication result |
-| `classification.status` | `ready`, `absent` or `invalid`; never silently trusts malformed annotations |
-| `classification.metadata` | Published title, description, keywords, 0–5 rating, color label, custom fields and collection keys when ready |
-| `classification.collections` | Published stable collection keys and display names when ready |
+- Field: `container`, `path`; Content: Pinned container identity and logical section-relative key; no native host path
+- Field: `details`; Content: Name, extension, detected MIME type, original byte size, nanosecond modification time, format-specific properties
+- Field: `preview`; Content: Kind, MIME type, dimensions, base64 bytes and SHA-256, using the provider's 512-pixel bounded representation
+- Field: `sourceVersion`, `embedded`; Content: Source-bound presentation version and actual native-attribute publication result
+- Field: `classification.status`; Content: `ready`, `absent` or `invalid`; never silently trusts malformed annotations
+- Field: `classification.metadata`; Content: Published title, description, keywords, 0–5 rating, color label, custom fields and collection keys when ready
+- Field: `classification.collections`; Content: Published stable collection keys and display names when ready
 
 The provider validates the classification companion without creating an index or
 rewriting it. A missing classification does not prevent details/preview access;

@@ -9,6 +9,7 @@ find_package(iiFileProviderCatalog 0.7.3 CONFIG REQUIRED)
 find_package(SQLite3 REQUIRED)
 add_library(iiSocietyContainerFileTree ${_library_type} FileTree.h FileTree.cpp DirectoryStorage.h DirectoryStorage.cpp FileRepository.h FileRepository.cpp src/ManagedOntologyProperties.h src/Index/InventoryIndex.h src/Index/InventoryIndex.cpp iiSocietyContainerExport.h)
 target_sources(iiSocietyContainerFileTree PRIVATE src/Storage/LogicalDisk.h src/Storage/LogicalDisk.cpp src/Space/SpaceStore.h src/Space/SpaceStore.cpp)
+target_sources(iiSocietyContainerFileTree PRIVATE src/Storage/ExclusiveDirectoryMove.h src/Storage/ExclusiveDirectoryMove.cpp)
 target_sources(iiSocietyContainerFileTree PRIVATE src/Cache/ModelCache.h src/Cache/ModelCache.cpp)
 add_library(iiSocietyContainer::FileTree ALIAS iiSocietyContainerFileTree)
 target_compile_features(iiSocietyContainerFileTree PUBLIC cxx_std_23)
@@ -83,6 +84,9 @@ target_link_libraries(iiSocietyContainerMaintenance PRIVATE iiFileProvider::Nati
 set_target_properties(iiSocietyContainerMaintenance PROPERTIES EXPORT_NAME Maintenance
     CXX_EXTENSIONS OFF VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES INSTALL_RPATH_USE_LINK_PATH TRUE)
+if(NOT CMAKE_CROSSCOMPILING)
+    install(FILES src/Storage/storage_maintenance.py DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer/python)
+endif()
 
 foreach(native_target IN ITEMS iiSocietyContainerFileTree iiSocietyContainerMaintenance)
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")

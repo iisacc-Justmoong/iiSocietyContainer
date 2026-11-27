@@ -1,4 +1,6 @@
 #include "FileRepository.h"
+#include <DirectoryMetadataIndex.h>
+#include <TemporaryLease.h>
 #include "src/ManagedOntologyProperties.h"
 #include <iiFileProviderStorage.h>
 #include <iiFileProviderNative.h>
@@ -20,6 +22,71 @@ int main(int argc,char**argv)try{
     check(detail::managedOntologyProperty("society:rating"),"managed ontology properties remain available without runtime initialization");
     const auto root=fs::path(argc>1?argv[1]:".")/("repository-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     native::createDirectories(root/"Files");native::createDirectory(root/"Published");
+    // The physical repository location is a property of the container root,
+    // not of any current or previous logical container identifier.
+    const auto fixed=root/".society-file-provider"/"store";
+    check(FileRepository::packagePath(root)==fixed,"repository path is not fixed");
+    check(FileRepository::packagePath(root,"fixture")==fixed &&
+          FileRepository::packagePath(root,"replacement-identity")==fixed,
+          "legacy path API still separates repositories by identity");
+    {
+        const auto legacyRoot=root/"legacy-protected";
+        native::createDirectories(legacyRoot/"Files");
+        const auto legacy=legacyRoot/".society-file-provider"/std::string(64,'a');
+        native::createDirectories(legacy);
+        native::File::create(legacy/"objects.sqlite3","preserved legacy history");
+        const std::vector<FileRepositorySection> legacySections{{"files",legacyRoot/"Files"}};
+        rejects([&]{FileRepository unknown(legacyRoot,"fixture",legacySections);});
+        check(native::File::read(legacy/"objects.sqlite3")=="preserved legacy history" &&
+              !fs::exists(FileRepository::packagePath(legacyRoot)),
+              "opening an unmigrated provider created or replaced a repository");
+    }
+    {
+        // Offline migration moves an entire verified database package, while
+        // leaving an older root-level database and unknown siblings intact.
+        const auto migrateRoot=root/"migration-fixture";
+        const auto state=migrateRoot/".society-file-provider";
+        const auto legacy=state/std::string(64,'b');
+        native::createDirectories(legacy);
+        try { ObjectStore old(legacy,"fixture",ObjectStore::Access::Create); }
+        catch(const std::exception &e) { throw std::runtime_error(std::string("migration fixture creation: ")+e.what()); }
+        native::createDirectories(legacy/"operations");
+        native::File::create(legacy/"preserve.dat","history companion");
+        native::File::create(state/"objects.sqlite3","older root database");
+        const auto originalDatabaseHash=native::sha256(native::File::read(legacy/"objects.sqlite3",4*1024*1024));
+        rejects([&]{FileRepository::migrateLegacyPackage(migrateRoot,legacy,"wrong-identity");});
+        check(fs::exists(legacy/"objects.sqlite3") && !fs::exists(FileRepository::packagePath(migrateRoot)),
+              "wrong identity moved a legacy repository");
+        const auto wal=legacy/"objects.sqlite3-wal";
+        native::File::create(wal,"pending WAL");
+        rejects([&]{FileRepository::migrateLegacyPackage(migrateRoot,legacy,"fixture");});
+        check(native::File::read(wal)=="pending WAL" && fs::exists(legacy/"objects.sqlite3"),
+              "migration changed a nonempty WAL");
+        fs::remove(wal);
+        {
+            TemporaryLease busy(legacy/"operations",TemporaryLease::Mode::Shared);
+            rejects([&]{FileRepository::migrateLegacyPackage(migrateRoot,legacy,"fixture");});
+            check(fs::exists(legacy/"objects.sqlite3"),"active repository was moved");
+        }
+        const auto collision=FileRepository::packagePath(migrateRoot);
+        native::createDirectory(collision);
+        native::File::create(collision/"keep.txt","existing destination");
+        rejects([&]{FileRepository::migrateLegacyPackage(migrateRoot,legacy,"fixture");});
+        check(native::File::read(collision/"keep.txt")=="existing destination" && fs::exists(legacy/"objects.sqlite3"),
+              "migration replaced an occupied destination");
+        fs::remove_all(collision);
+        try { FileRepository::migrateLegacyPackage(migrateRoot,legacy,"fixture"); }
+        catch(const std::exception &e) { throw std::runtime_error(std::string("migration: ")+e.what()); }
+        const auto migrated=FileRepository::packagePath(migrateRoot);
+        check(!fs::exists(legacy) && fs::exists(migrated/"objects.sqlite3") &&
+              native::File::read(migrated/"preserve.dat")=="history companion" &&
+              native::sha256(native::File::read(migrated/"objects.sqlite3",4*1024*1024))==originalDatabaseHash &&
+              native::File::read(state/"objects.sqlite3")=="older root database",
+              "offline migration lost or replaced an existing history file");
+        try { ObjectStore reopened(migrated,"fixture",ObjectStore::Access::ReadOnly); }
+        catch(const std::exception &e) { throw std::runtime_error(std::string("migrated store reopen: ")+e.what()); }
+        rejects([&]{FileRepository::migrateLegacyPackage(migrateRoot,legacy,"fixture");});
+    }
     {native::OutputFile out(root/"Files/input.txt");out<<"first version";}
     {native::OutputFile out(root/"Files/plain.iiproject");out<<"a regular file, not a directory package";}
     native::createDirectories(root/"Files/Projects/Test.iiproject/assets");
@@ -30,6 +97,7 @@ int main(int argc,char**argv)try{
     const std::vector<FileRepositorySection> sections{{"files",root/"Files"},{"published",root/"Published"}};
     {
         FileRepository repo(root,"fixture",sections,{{"local:test","author","Author"},"device","editing",{"Society","test","project","input",{{"jobId","job-123"}}}},FileRepository::Access::ReadWrite,[&]{return available;});
+        (void)repo.objects().importDocument(root/"Files/input.txt","files/input.txt",{"input.txt"},repo.sessionKey());
         auto record=repo.observe("files/input.txt");key=record.key;raw=repo.original(key).record.key;session=record.sessionKey;
         auto resource=repo.resource("files/input.txt");
         check(resource && resource->id==key && resource->location=="files/input.txt" &&
@@ -98,6 +166,7 @@ int main(int argc,char**argv)try{
         }
         {native::OutputFile out(root/"Files/twin.txt");out<<"first version";}
         check(native::Presentation::waitForIdle(std::chrono::seconds(10)),"twin presentation did not settle");
+        (void)repo.objects().importDocument(root/"Files/twin.txt","files/twin.txt",{"twin.txt"},repo.sessionKey());
         const auto twin=repo.observe("files/twin.txt");
         check(twin.key!=key && twin.sha256==record.sha256,
               "distinct resources with equal content were merged");
@@ -120,24 +189,53 @@ int main(int argc,char**argv)try{
         check(repo.original(key).metadata.annotations==metadata,"annotations reach RAW journal");
         FileFilter filter;filter.text="camp";filter.allKeywords={"approved"};filter.minimumRating=5;
         check(repo.search("files",filter).files.size()==1,"FTS, keyword and rating use provider index");
+        {
+            // An editor may replace the directory entry while the previous
+            // object remains open. Its identity and annotations belong to the
+            // old bytes, even though the replacement has the same pathname.
+            const auto path=root/"Files/input.txt",retained=root/"retained-input.txt",fresh=root/"editor-replacement.txt";
+            native::Presentation::cancelPending(path);
+            {native::OutputFile out(fresh);out<<"independent replacement";}
+            native::renameFile(path,retained);native::renameFile(fresh,path);
+            check(repo.search("files",filter).files.empty(),"classification search exposed the previous occupant");
+            check(repo.findResourceAttribute("workflow:batch","aurora-2027").files.empty(),
+                  "attribute search exposed the previous occupant");
+            {
+                FileRepository readOnly(root,"fixture",sections,{},FileRepository::Access::ReadOnly);
+                check(readOnly.search("files",filter).files.empty() &&
+                      readOnly.findResourceAttribute("workflow:batch","aurora-2027").files.empty(),
+                      "read-only search exposed the previous occupant");
+            }
+            rejects([&]{repo.observe("files/input.txt");});
+            check(native::File::read(path)=="independent replacement" && native::File::read(retained)=="first version",
+                  "a rejected replacement altered an occupant");
+            fs::remove(path);native::renameFile(retained,path);
+            check(repo.search("files",filter).files.size()==1 &&
+                  repo.findResourceAttribute("workflow:batch","aurora-2027").files.size()==1,
+                  "restoring the original identity did not restore its search results");
+            {
+                FileRepository readOnly(root,"fixture",sections,{},FileRepository::Access::ReadOnly);
+                check(readOnly.search("files",filter).files.size()==1 &&
+                      readOnly.findResourceAttribute("workflow:batch","aurora-2027").files.size()==1,
+                      "read-only search did not recover the original occupant");
+            }
+        }
         OntologyQuery query{FileRepository::fileClass,true,{{"society:keyword",OntologyValue::text("approved")}}};
         check(repo.ontology().queryFiles(query).files[0].key==key,"semantic classification is searchable");
         repo.ontology().apply({OntologyClass{"ProjectAsset","Project", "", {FileRepository::fileClass}},OntologyTypeAssignment{OntologyResource::file(key),"ProjectAsset"},OntologyDirectory{"Projects/Launch","Launch",{"ProjectAsset"}}},repo.ontology().revision(),repo.sessionKey());
         check(repo.ontology().listDirectory("Projects/Launch").files[0].key==key,"saved semantic directory");
         {native::OutputFile out(root/"Files/input.txt");out<<"second version";}
         (void)native::Presentation::waitForIdle(std::chrono::seconds(10));
-        record=repo.observe("files/input.txt");
-        check(repo.resource("files/input.txt")->contentRevision!=contentRevision,"new content did not create a content revision");
-        check(repo.resource("files/input.txt")->contentRevisionHistory.size()==2,"content revision history was not preserved");
-        contentRevision=repo.resource("files/input.txt")->contentRevision;
-        check(record.key==key && record.version>1 && !repo.objects().diff(key,record.version).empty(),"native content update journals a binary diff");
-        check(repo.original(key).record.key==raw && repo.original(key).record.sha256!=record.sha256,"editing retains first original");
-        repo.captureTree("files/input.txt");native::renameFile(root/"Files/input.txt",root/"Published/result.txt");
+        rejects([&]{repo.observe("files/input.txt");});
+        check(repo.resource("files/input.txt")->contentRevision==contentRevision && repo.lookup("files/input.txt")->key==key,
+              "changed content replaced or duplicated historical bytes");
+        check(repo.original(key).record.key==raw,"editing lost first original");
+        rejects([&]{repo.captureTree("files/input.txt");});native::renameFile(root/"Files/input.txt",root/"Published/result.txt");
         repo.relocated("files/input.txt","published/result.txt");
         resource=repo.resource("published/result.txt");
         check(resource && resource->id==key && resource->contentRevision==contentRevision &&
               resource->location=="published/result.txt" && resource->entitlementJson==entitlement &&
-              resource->replicas[0].revision!=contentRevision && resource->publications.size()==1 &&
+              resource->replicas[0].revision==contentRevision && resource->publications.size()==1 &&
               resource->attributes.at("workflow:batch")=="aurora-2027",
               "move changed resource identity or silently changed pinned relations");
         check(repo.lookup("published/result.txt")->key==key && !repo.lookup("files/input.txt"),"move preserves identity");
@@ -148,8 +246,8 @@ int main(int argc,char**argv)try{
         rejects([&]{repo.observe("files/input.txt.iisacc.json");});
         rejects([&]{repo.observe("files/Projects/Test.iiproject/manifest.json");});
         rejects([&]{repo.captureTree("files/Projects/Test.iiproject");});
-        check(!repo.observe("files/plain.iiproject").key.empty(),"a regular file with the suffix remains an ordinary file");
-        repo.captureTree("files/Projects");
+        rejects([&]{(void)repo.observe("files/plain.iiproject");});
+        rejects([&]{repo.captureTree("files/Projects");});
         check(!repo.lookup("files/Projects/Test.iiproject/manifest.json") && !repo.lookup("files/Projects/Test.iiproject/assets/image.txt"),"package capture never expands internals");
         fs::create_symlink(root/"Published/result.txt",root/"Files/link.txt");
         rejects([&]{repo.observe("files/link.txt");});
@@ -173,9 +271,72 @@ int main(int argc,char**argv)try{
         rejects([&]{repo.observe("files/new.txt");});
     }
     {
-        FileRepository replacement(root,"replacement-identity",sections);
-        check(replacement.objects().count()==0,"new container identity gets an independent package");
-        check(fs::exists(FileRepository::packagePath(root,"fixture")/"objects.sqlite3"),"previous identity's journal is retained without moving its WAL");
+        rejects([&]{FileRepository replacement(root,"replacement-identity",sections);});
+        check(fs::exists(FileRepository::packagePath(root)/"objects.sqlite3"),
+              "a mismatched identity replaced the existing journal");
+    }
+    {
+        // Routine discovery must index the resident files without silently
+        // archiving their payloads, including edits to previously recorded files.
+        const auto indexRoot=root/"metadata-only";
+        native::createDirectories(indexRoot/"Files");
+        {native::OutputFile out(indexRoot/"Files/one.txt");out<<"first resident file";}
+        {native::OutputFile out(indexRoot/"Files/two.txt");out<<"second resident file";}
+        (void)native::Presentation::waitForIdle(std::chrono::seconds(10));
+        FileRepository repo(indexRoot,"metadata-only",{{"files",indexRoot/"Files"}});
+        FileCatalog existing(indexRoot/"Files",FileCatalog::Access::Create,FileRepository::classificationDirectory(indexRoot,"files"));
+        check(existing.registerFile("one.txt").metadataWritten && existing.registerFile("two.txt").metadataWritten,
+              "prepare existing catalog fixtures");
+        repo.reconcile();
+        check(repo.objects().count()==0,"background discovery archived file payloads");
+        check(repo.search("files").files.size()==2,"catalog-only resident files are missing from search");
+        repo.reconcile();
+        check(repo.objects().count()==0,"repeat discovery archived file payloads");
+        (void)repo.objects().importDocument(indexRoot/"Files/one.txt","files/one.txt",{"one.txt"},repo.sessionKey());
+        const auto recorded=repo.observe("files/one.txt");
+        const auto count=repo.objects().count();
+        {native::OutputFile out(indexRoot/"Files/one.txt");out<<"changed resident file";}
+        (void)native::Presentation::waitForIdle(std::chrono::seconds(10));
+        repo.reconcile();
+        const auto lastRecorded=repo.lookup("files/one.txt");
+        check(lastRecorded && lastRecorded->version==recorded.version && repo.objects().count()==count,
+              "background discovery archived an edit to an explicitly recorded file");
+        check(repo.search("files").files.size()==2,"resident catalog entries disappeared after an edit");
+        {
+            FileCatalog catalog(indexRoot/"Files",FileCatalog::Access::ReadWrite,
+                                FileRepository::classificationDirectory(indexRoot,"files"));
+            const auto item=catalog.lookupPath("one.txt");
+            check(bool(item),"catalog entry is missing");
+            auto metadata=item->metadata;metadata.title="Updated without content capture";
+            check(catalog.updateMetadata(item->key,item->revision,metadata).metadataWritten,
+                  "classification update failed");
+        }
+        repo.reconcile();
+        check(repo.original(recorded.key).metadata.annotations.title=="Updated without content capture" &&
+              repo.lookup("files/one.txt")->version==recorded.version,
+              "metadata-only discovery lost classification or captured changed contents");
+        native::renameFile(indexRoot/"Files/one.txt",indexRoot/"Files/renamed.txt");
+        repo.reconcile();
+        const auto moved=repo.lookup("files/renamed.txt");
+        check(moved && moved->key==recorded.key && moved->sha256==recorded.sha256 &&
+              repo.objects().count()==count && !repo.lookup("files/one.txt"),
+              "metadata-only discovery did not reconnect the recorded identity after a native move");
+    }
+    {
+        // Legacy intake must not adopt or archive a directory-owned asset.
+        const auto indexedRoot=root/"directory-owned";
+        native::createDirectories(indexedRoot/"Files");
+        {native::OutputFile out(indexedRoot/"Files/owned.txt");out<<"source stays in place";}
+        (void)native::Presentation::waitForIdle(std::chrono::seconds(10));
+        DirectoryMetadataIndex local(indexedRoot,DirectoryMetadataIndex::Access::Create);
+        const auto document=local.observeAsset("Files/owned.txt");
+        FileRepository repo(indexedRoot,"directory-owned",{{"files",indexedRoot/"Files"}});
+        repo.reconcile();
+        check(local.read("Files/owned.txt")==document && !repo.lookup("files/owned.txt") && repo.objects().count()==0,
+              "legacy intake adopted or archived directory-owned metadata");
+        rejects([&]{(void)repo.observe("files/owned.txt");});
+        check(local.read("Files/owned.txt")==document && repo.objects().count()==0,
+              "legacy observation changed a directory-owned asset");
     }
     native::Presentation::cancelPending(root);fs::remove_all(root);std::cout<<"Society RAW, journal, sessions, metadata and semantic search verified\n";return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

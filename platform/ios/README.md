@@ -8,12 +8,10 @@ At iOS   16  and above, Apple's [replicated File Provider](https://developer.app
 
 The app and extension use the same App Group. The default identifier is `group.com.iisacc.society`. Its source is one `Society.societycontainer` package directly inside the OS-provided group. First preparation creates no outside `Library/Application Support` scaffolding. C++ `SocietyDrive::create(path)` initializes the UUID manifest and nine sections, and subsequent execution reuses the same UUID. If the previous managed `Library/Application Support/Society` directory exists, preparation validates its schema-1 manifest and section directories, rejects image markers or redirects, and moves it into the package without copying or rewriting the manifest. Unrelated directories are not managed.
 
-|Access path|Actual content|
-| --- | --- |
-|File app → Society → `/`|Children of `Society.societycontainer/Files/`|
-|File app → Society → `/Example.txt`|`Society.societycontainer/Files/Example.txt`|
-|Society app → container home|Nine source sections|
-|Society app → Models|`Society.societycontainer/Models/`|
+- Access path: File app → Society → `/`; Actual content: Children of `Society.societycontainer/Files/`
+- Access path: File app → Society → `/Example.txt`; Actual content: `Society.societycontainer/Files/Example.txt`
+- Access path: Society app → container home; Actual content: Nine source sections
+- Access path: Society app → Models; Actual content: `Society.societycontainer/Models/`
 
 Do not add an intermediate folder named  `Files` to the file app root. Asset Library, Deleted, Forked, Generation History, Models, Published, Thinking Space are excluded from the file app's enumeration, item lookup, download, creation, modification, move, and deletion paths. Originals and indexes are also not published. If a regular folder with the same name is created on the public drive, it is created inside Files as  `Files/Models` . No additional specifications are provided by area.
 
@@ -54,12 +52,12 @@ cmake -S . -B build/ios-device -G Xcode \
   -DCMAKE_TOOLCHAIN_FILE=/Volumes/Storage/Qt/6.8.3/ios/lib/cmake/Qt6/qt.toolchain.cmake \
   -DQT_HOST_PATH=/Volumes/Storage/Qt/6.8.3/macos \
   -DBUILD_TESTING=OFF \
-  -DCMAKE_INSTALL_PREFIX=/Volumes/Storage/Workspace/build/ios-device/install
+  -DCMAKE_INSTALL_PREFIX=/Volumes/Workspace/build/ios-device/install
 cmake --build build/ios-device --config Debug
 cmake --install build/ios-device --config Debug
 ```
 
-The simulator uses `iphonesimulator` , `build/ios-simulator` , and `/Volumes/Storage/Workspace/build/ios-simulator/install` . The rest of the required SDKs and LVRS are prepared in the same target's installation prefix. Society's `ios-device` , `ios-simulator`  presets explicitly request only the packages in that prefix. Missing packages are not replaced with the desktop library.
+The simulator uses `iphonesimulator` , `build/ios-simulator` , and `/Volumes/Workspace/build/ios-simulator/install` . The rest of the required SDKs and LVRS are prepared in the same target's installation prefix. Society's `ios-device` , `ios-simulator`  presets explicitly request only the packages in that prefix. Missing packages are not replaced with the desktop library.
 
 Society Run the following from the root. `SOCIETY_IOS_TEAM` specifies the developer team. App ID `com.iisacc.society` and extension ID `com.iisacc.society.fileprovider` both require provisioning to use the same App Group.
 

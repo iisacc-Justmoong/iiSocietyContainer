@@ -38,38 +38,14 @@ SDK 서비스는 GUI 모듈 없이 Qt Core로 사용할 수 있다. 기존 작�
 
 ## 모델 직접 복사 계약
 
-가져오기는 선택한 모델과 접근 가능한 부속 파일을 컨테이너의 `Models/`에 안전하게
-복사·게시하고, iiFileProvider Catalog에 실제 파일의 식별자와 메타데이터를 등록한다.
-가져온 모델의 내용을 관리 객체 데이터베이스에 다시 복사하거나 임시 스냅샷으로 만들지
-않는다. 백그라운드 수집도 새 모델을 동일하게 Catalog에만 등록한다. 기존에 보관된
-관리 객체와 불변 판본은 삭제하거나 바꾸지 않는다. 기존 객체가 있는 모델의 변경은
-이전 판본 계약을 유지하므로 그 객체의 내용 확정은 별도 저장 공간을 사용할 수 있다.
-`FileOperations`를 통한 단일 모델 파일의 복사·복제도 같은 직접 등록을 사용한다.
-휴지통에 있는 미확정 모델의 safetensors·GGUF·iildmodel 파일도 다음 전체 수집에서
-별도의 불변 원본으로 자동 복사하지 않는다.
-
-Catalog의 파일 키는 파일의 논리 식별자이며 파일명·경로·해시와 구별된다. 직접
-복사한 파일은 이 기기의 작업 사본이므로 별도 불변 원본, 확정 판본, 백업 또는
-원격 사본이 이미 존재한다고 표시하지 않는다. 내용 해시는 복사하는 동안 계산한
-작업 체크포인트로 유지하며 Catalog의 파일 상태와 내용 확정은 구별한다. 파일과
-부속 메타데이터는 이름 변경·카테고리 이동·휴지통 복원에서도 함께 취급한다.
-`fileTracking()`은 이 상태를 `resourceStatus: working-copy-only`와
-`contentRevisionStatus: uncommitted`로 보고하며 ObjectStore 키나 원본 해시를 꾸며내지
-않는다. Catalog 검색에는 모델이 포함되지만 확정 객체에만 존재하는 온톨로지 관계나
-작업 세션이 자동 생성되는 것은 아니다.
-휴지통에 남은 기존 모델의 Catalog 경로는 새 가져오기가 선점하지 않는다. 같은 이름의
-다른 파일은 사용 가능한 별도 이름과 식별자를 부여하며, 외부에서 기존 경로를 다른
-파일로 교체해 식별이 불확실해진 경우에는 임의로 합치지 않고 충돌을 반환한다.
-
-로컬 모델 가져오기는 `AssetObject`의 공통 계획으로 검증 가능한 `.iisacc.json`,
-공급자 미리보기, 인식된 모델 설명·미리보기 파일과 그 메타데이터를 함께 준비한다.
-준비된 주 모델 복사본을 재사용하고 모든 부속 파일을 준비한 다음 게시한다. 이름 또는 내부
-메타데이터가 이미 차지한 목적지는 피하며, 손상·리디렉션된 메타데이터는 원본을
-보존하고 오류로 반환한다. 게시 후 색인 실패는 파일을 삭제하지 않고 작업 오류와
-재시도 경로를 남긴다. 플랫폼 파일 공급자가 선택한 파일만 제공하고 형제 파일에 대한
-접근을 주지 않으면 제공받지 못한 부속 파일을 추정하거나 가져왔다고 표시하지 않는다.
-동시 가져오기, 일반 파일 복사·이동과 모델 분류 변경은 준비한 구성원을 실제 게시하는 짧은 구간만
-컨테이너 작업 잠금으로 조정한다. 대용량 원본과 부속 파일 복사 동안은 그 잠금을 잡지 않는다.
+가져오기는 선택한 모델과 접근 가능한 부속 파일을 컨테이너의 `Models/`에
+복사·게시한다. 새 모델의 메타데이터는 각 파일 옆에 두고 SQLite에는 그 주소만
+기록한다. 복사된 기존 분류의 설명 정보는 새 문서로 옮기되 복제본에 새 ID를 준다.
+모델 본문을 관리 객체 데이터베이스에 추가로 복제하지 않는다. 기존 레거시 객체와
+이력은 유지하며, 검증되지 않은 분류 소유권은 자동으로 병합하지 않는다.
+모델 종류 변경과 같은 볼륨의 이동은 본체와 부속 파일의 메타데이터를 함께 옮긴다.
+모델 해시는 현재 자동 `Files` 스캔의 대상이 아니며 명시적으로 요청할 때 계산한다.
+분류된 파일의 볼륨 간 휴지통 이동·복원은 아직 지원하지 않고 원본을 유지한다.
 
 여러 모델을 가져올 때 복사 완료와 게시 대기는 서로 다른 단계로 표시한다. 오래된
 빈 작업 잠금은 macOS·Windows 등에서 운영체제 잠금을 확인하는 공급자의 잠금 복구
@@ -158,15 +134,13 @@ if (auto models = ModelStore::open(containerPath, &error)) {
 
 Anima는 Cosmos 계열의 `blocks.0.mlp.layer1.weight`, `llm_adapter.blocks.0.cross_attn.q_proj.weight`, `x_embedder.proj.1.weight`, `final_layer.linear.weight`를 같은 네임스페이스에서 찾고 행렬 차원의 호환성을 확인하여 **Checkpoint**로 분류한다. `net.`, `model.diffusion_model.`, 중첩된 `model.diffusion_model.net.` 접두사와 접두사가 없는 파일을 처리한다. 텍스트 인코더·VAE를 따로 보관하는 원본 및 파생 체크포인트도 대상이며, 구성요소가 합쳐진 파일은 포함된 언어 모델 때문에 LLM으로 판정하지 않는다. 어댑터 텐서만 있는 Anima LoRA는 LoRA로 유지한다. [공식 Anima 구성](https://huggingface.co/circlestone-labs/Anima)과 [ComfyUI의 모델 구조 판별](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/model_detection.py)을 대조하였다.
 
-| 입력 | 판정 근거 |
-| --- | --- |
-|안전 텐서| JSON 헤더의 모델 유형·네트워크 메타데이터와 텐서 키. Checkpoint, LoRA, LyCORIS, DoRA, Controlnet, Motion, Embedding, VAE, Upscaler, UNet, Text Encoder, CLIP Vision, CLIP, LLM, VLM의 알려진 구조 |
-| Diffusers/Transformers/PEFT 폴더 | `model_index.json`, `config.json`과 가중치, `adapter_config.json`. 설정의 아키텍처·모델 유형·`use_dora` 등. 폴더 전체를 하나의 모델로 이동 |
-| GGUF v2/v3 | `general.architecture`, CLIP 텍스트·비전 플래그. 알려진 언어·멀티모달·확산·인코더 구조 |
-| JSON | ComfyUI 노드/링크 또는 API 그래프, OpenPose 키포인트, workflow/steps 구조 |
-| 텍스트 | README를 제외한 비어 있지 않은 `.txt`/`.wildcards` 목록 → Wildcards |
-| 명시적 메타데이터 | 23개 유형 전체 지원. 구조만으로 판정하기 어려운 Hypernetwork, Aesthetic Gradient 등에도 사용 |
-| `.ckpt`/`.pt`/`.pth`/`.bin` 등 | 이름·확장자만으로 판정하지 않는다. 설정·메타데이터가 없으면 Other |
+- 입력: 안전 텐서; 판정 근거: JSON 헤더의 모델 유형·네트워크 메타데이터와 텐서 키. Checkpoint, LoRA, LyCORIS, DoRA, Controlnet, Motion, Embedding, VAE, Upscaler, UNet, Text Encoder, CLIP Vision, CLIP, LLM, VLM의 알려진 구조
+- 입력: Diffusers/Transformers/PEFT 폴더; 판정 근거: `model_index.json`, `config.json`과 가중치, `adapter_config.json`. 설정의 아키텍처·모델 유형·`use_dora` 등. 폴더 전체를 하나의 모델로 이동
+- 입력: GGUF v2/v3; 판정 근거: `general.architecture`, CLIP 텍스트·비전 플래그. 알려진 언어·멀티모달·확산·인코더 구조
+- 입력: JSON; 판정 근거: ComfyUI 노드/링크 또는 API 그래프, OpenPose 키포인트, workflow/steps 구조
+- 입력: 텍스트; 판정 근거: README를 제외한 비어 있지 않은 `.txt`/`.wildcards` 목록 → Wildcards
+- 입력: 명시적 메타데이터; 판정 근거: 23개 유형 전체 지원. 구조만으로 판정하기 어려운 Hypernetwork, Aesthetic Gradient 등에도 사용
+- 입력: `.ckpt`/`.pt`/`.pth`/`.bin` 등; 판정 근거: 이름·확장자만으로 판정하지 않는다. 설정·메타데이터가 없으면 Other
 
 명시적 유형은 `society.model_type`, `modelspec.type`, `modelType`, `type` 또는 Civitai 형식의 `model.type` 값으로 지정한다. Safetensors의 `__metadata__` 또는 `<파일명>.model.json`, `<확장자 없는 이름>.model.json`, 동일 규칙의 `.civitai.info`에서 읽는다. 예: `model.safetensors.model.json`에 `{"type":"Hypernetwork"}`를 기록한 뒤 다시 정리한다.
 

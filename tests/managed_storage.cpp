@@ -1,6 +1,8 @@
 #include "SharedStorage.h"
 #include "FileOperations.h"
 #include <File.h>
+#include <FileCatalog.h>
+#include <DirectoryMetadataIndex.h>
 #include <iiFileProviderPresentation.h>
 #include <QCoreApplication>
 #include <QDir>
@@ -24,7 +26,49 @@ int main(int argc,char**argv)try{
     check(!storage->recordFileForUserJob(StoreSection::Files,"original.txt",&error,{},cancelled.get_token()),"cancelled cooperative recording rejected");
     check(QFileInfo(file).size()==14,"cancelled recording retains published bytes");
     check(storage->fileTracking(StoreSection::Files,"original.txt").value("status")=="pending","cancelled recording does not create history");
+    // Background reconciliation alone must not create a legacy store. Explicit
+    // observation records only a directory document and its SQLite address.
+    check(storage->reconcileFiles(&error),error);
+    const auto root=std::filesystem::path(fixture.path().toStdU16String());
+    check(!std::filesystem::exists(FileRepository::packagePath(root)/"objects.sqlite3"),"background discovery created a legacy store");
     check(storage->recordFileForUserJob(StoreSection::Files,"original.txt",&error),error);
+    const auto discovered=storage->fileTracking(StoreSection::Files,"original.txt",&error);
+    check(discovered.value("resourceStatus")=="directory-metadata-only" && discovered.value("objectKey").toString().isEmpty(),
+          "directory-only file tracking is unavailable");
+    const auto discoveredSearch=storage->searchFiles({{"section","files"}},&error);
+    check(discoveredSearch.value("files").toArray().size()==1 &&
+          discoveredSearch.value("files").toArray()[0].toObject().value("resourceStatus")=="directory-metadata-only",
+          "directory-only file search is unavailable: "+error);
+    const auto changing=fixture.filePath("Files/changing.txt");File::create(changing,"recorded bytes");
+    check(iiFileProvider::native::Presentation::waitForIdle(std::chrono::seconds(10)),"presentation did not settle");
+    check(storage->recordFileForUserJob(StoreSection::Files,"changing.txt",&error),error);
+    {
+        DirectoryMetadataIndex index(root,DirectoryMetadataIndex::Access::ReadWrite);
+        (void)index.indexAsset("Files/changing.txt");
+    }
+    {QFile update(changing);check(update.open(QIODevice::WriteOnly|QIODevice::Truncate),"open changing file");
+     check(update.write("new working bytes")>0,"write changing file");}
+    check(storage->reconcileFiles(&error),error);
+    const auto stale=storage->fileTracking(StoreSection::Files,"changing.txt",&error);
+    check(stale.value("hashStatus")=="stale" && stale.value("resource").toObject().value("hashes").toObject().isEmpty(),
+          "changed file exposed an outdated hash");
+    if (app.arguments().contains("--intake-policy-only")) {
+        std::cout<<"Directory metadata and stale hash verified\n";
+        return 0;
+    }
+    // Seed an explicitly historical object to exercise legacy compatibility;
+    // the application intake above did not create this fixture snapshot.
+    {
+        DirectoryMetadataIndex index(root,DirectoryMetadataIndex::Access::ReadWrite);
+        const auto previous=index.read("Files/original.txt");check(bool(previous),"fixture metadata missing");
+        check(index.erase("Files/original.txt",*previous),"remove fixture metadata before legacy setup");
+        check(iiFileProvider::native::Presentation::waitForIdle(std::chrono::seconds(10)),"legacy fixture presentation did not settle");
+        FileCatalog catalog(root/"Files",FileCatalog::Access::Create,FileRepository::classificationDirectory(root,"files"));
+        check(catalog.registerFile("original.txt").metadataWritten,"classify legacy fixture");
+        auto repository=storage->fileRepository();
+        (void)repository->objects().importDocument(root/"Files/original.txt","files/original.txt",{"original.txt"},repository->sessionKey());
+        (void)repository->observe("files/original.txt");
+    }
     const auto unicodeName=QString::fromUtf8("선택한 모델.txt").normalized(QString::NormalizationForm_D);
     File::create(fixture.filePath("Files/"+unicodeName),"Unicode original");
     check(storage->recordFile(StoreSection::Files,unicodeName,&error),error);
@@ -64,12 +108,12 @@ int main(int argc,char**argv)try{
     auto trash=operations.perform(FileOperations::Action::Trash,rename.path);check(bool(trash),trash.error);
     auto removed=operations.perform(FileOperations::Action::Remove,trash.path);check(bool(removed),removed.error);
     check(storage->searchFiles({{"directory","Projects/Launch"}},&error).value("files").toArray().isEmpty(),error);
-    {auto repository=storage->fileRepository({},FileRepository::Access::ReadOnly);check(repository->objects().lookup(before.value("objectKey").toString().toStdString())->deleted,"permanent deletion retains tombstone");check(repository->original(before.value("objectKey").toString().toStdString()).record.sha256==before.value("originalSha256").toString().toStdString(),"original survives real operations");}
+    {auto repository=storage->fileRepository({},FileRepository::Access::ReadOnly);check(!repository->objects().lookup(before.value("objectKey").toString().toStdString()),"permanent deletion retained selected object history");}
     const auto retiredId=drive->identifier();const auto hostId=QUuid::createUuid().toString(QUuid::WithoutBraces);
     check(bool(SocietyDrive::adoptReplicaIdentity(fixture.path(),retiredId,hostId,&error)),error);
     check(SocietyDrive::completeReplica(fixture.path(),hostId,&error),error);
     const auto mirror=SharedStorage::open(fixture.path(),&error);check(bool(mirror),error);
     check(mirror->recordFile(StoreSection::Files,QFileInfo(duplicate.path).fileName(),&error),error);
-    {ObjectStore retired(FileRepository::packagePath(std::filesystem::path(fixture.path().toStdU16String()),retiredId.toStdString()),retiredId.toStdString(),ObjectStore::Access::ReadOnly);check(retired.lookup(before.value("objectKey").toString().toStdString())->deleted,"host identity adoption preserves retired history");}
+    {ObjectStore retired(FileRepository::packagePath(std::filesystem::path(fixture.path().toStdU16String()),retiredId.toStdString()),retiredId.toStdString(),ObjectStore::Access::ReadOnly);check(!retired.lookup(before.value("objectKey").toString().toStdString()),"host identity adoption restored deleted history");}
     std::cout<<"Container native storage, file actions, RAW and actual search verified\n";return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

@@ -1,7 +1,9 @@
 #include "FileRepository.h"
 #include "FileTree.h"
 #include "src/ManagedOntologyProperties.h"
+#include "src/Storage/ExclusiveDirectoryMove.h"
 #include <ObjectSource.h>
+#include <DirectoryMetadataIndex.h>
 #include <TemporaryLease.h>
 #include <iiFileProviderStorage.h>
 #include <iiFileProviderNative.h>
@@ -28,6 +30,137 @@ namespace {
 [[noreturn]] void fail(const std::string &message) { throw std::runtime_error("Society files: " + message); }
 std::string text(const fs::path &p) { const auto u = p.generic_u8string(); return {u.begin(), u.end()}; }
 fs::path pathFromText(const std::string &p) { return fs::path(std::u8string(p.begin(), p.end())); }
+/// Open an already-created directory metadata owner without creating one.
+/// A redirected or corrupt index is an error, never permission to adopt files.
+std::unique_ptr<DirectoryMetadataIndex> directoryMetadata(const fs::path &root) {
+    const auto path=root/".iisacc-file-provider"/"metadata-paths.sqlite3";
+    std::error_code error;const auto status=fs::symlink_status(path,error);
+    if(error && error!=std::errc::no_such_file_or_directory)fail(error.message());
+    if(!fs::exists(status) && !fs::is_symlink(status))return {};
+    if(fs::is_symlink(status) || !fs::is_regular_file(status))fail("directory metadata index is redirected");
+    return std::make_unique<DirectoryMetadataIndex>(root,DirectoryMetadataIndex::Access::ReadOnly);
+}
+/// Do not start an empty fixed store while an old provider database remains.
+/// This recognizes legacy names only; it never generates or moves them.
+bool hasUnmigratedProvider(const fs::path &state) {
+    std::error_code error;
+    const auto oldDatabase=fs::symlink_status(state/"objects.sqlite3",error);
+    if(error && error!=std::errc::no_such_file_or_directory)fail(error.message());
+    if(fs::exists(oldDatabase) || fs::is_symlink(oldDatabase))return true;
+    for(fs::directory_iterator it(state,error),end;it!=end;it.increment(error)) {
+        if(error)fail(error.message());
+        const auto name=text(it->path().filename());
+        if(name.size()!=64 || !std::ranges::all_of(name,[](unsigned char c) {
+            return (c>='0' && c<='9') || (c>='a' && c<='f');
+        }))continue;
+        const auto status=it->symlink_status(error);
+        if(error)fail(error.message());
+        if(fs::is_symlink(status))return true;
+        if(!fs::is_directory(status))continue;
+        const auto database=fs::symlink_status(it->path()/"objects.sqlite3",error);
+        if(error && error!=std::errc::no_such_file_or_directory)fail(error.message());
+        if(fs::exists(database) || fs::is_symlink(database))return true;
+        error.clear();
+    }
+    if(error)fail(error.message());
+    return false;
+}
+/// Reject redirected or uncheckpointed SQLite sidecars before an offline move.
+/// A read-only immutable connection must never silently ignore pending WAL data.
+void requireEmptyLegacyJournals(const fs::path &database) {
+    for(const auto *suffix:{"-wal","-journal","-shm"}) {
+        auto sidecar=database;sidecar+=suffix;
+        std::error_code error;
+        const auto status=fs::symlink_status(sidecar,error);
+        if(error==std::errc::no_such_file_or_directory)continue;
+        if(error)fail(error.message());
+        if(!fs::exists(status) && !fs::is_symlink(status))continue;
+        if(fs::is_symlink(status) || !fs::is_regular_file(status))fail("legacy SQLite sidecar is redirected");
+        if(std::string_view(suffix)!="-shm" && fs::file_size(sidecar)!=0)
+            fail("legacy SQLite journal is not empty; stop and checkpoint the writer before migration");
+    }
+}
+/// Open only the stable main database with immutable SQLite semantics. The
+/// caller holds cooperative leases and has required all clients to stop.
+void verifyLegacyObjectStore(const fs::path &directory,const std::string &container) {
+    const auto database=directory/"objects.sqlite3";
+    const auto status=fs::symlink_status(database);
+    if(fs::is_symlink(status) || !fs::is_regular_file(status) || fs::canonical(database)!=database)
+        fail("legacy object database is unavailable or redirected");
+    requireEmptyLegacyJournals(database);
+    const auto native=database.generic_u8string();
+    constexpr char hex[]="0123456789ABCDEF";
+    std::string uri="file:";
+    for(const unsigned char c:native) {
+        if((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') ||
+           c=='/' || c==':' || c=='-' || c=='_' || c=='.' || c=='~') uri+=char(c);
+        else {uri+='%';uri+=hex[c>>4];uri+=hex[c&15];}
+    }
+    uri+="?immutable=1";
+    sqlite3 *raw=nullptr;
+    int flags=SQLITE_OPEN_READONLY|SQLITE_OPEN_URI|SQLITE_OPEN_FULLMUTEX;
+#ifdef SQLITE_OPEN_NOFOLLOW
+    flags|=SQLITE_OPEN_NOFOLLOW;
+#endif
+    const auto opened=sqlite3_open_v2(uri.c_str(),&raw,flags,nullptr);
+    struct Close {sqlite3 *db;~Close(){if(db)sqlite3_close(db);}} close{raw};
+    if(opened!=SQLITE_OK || !raw)fail("cannot open immutable legacy object database");
+    const auto integer=[&](const char *query) {
+        sqlite3_stmt *rawStatement=nullptr;
+        if(sqlite3_prepare_v2(raw,query,-1,&rawStatement,nullptr)!=SQLITE_OK)fail("cannot inspect legacy object database");
+        struct Finalize {sqlite3_stmt *statement;~Finalize(){sqlite3_finalize(statement);}} done{rawStatement};
+        if(sqlite3_step(rawStatement)!=SQLITE_ROW)fail("legacy object database header is unavailable");
+        return sqlite3_column_int64(rawStatement,0);
+    };
+    if(integer("PRAGMA application_id")!=1397703242 || integer("PRAGMA user_version")<3 ||
+       integer("PRAGMA user_version")>5) fail("unrecognized legacy object database format");
+    sqlite3_stmt *rawStatement=nullptr;
+    if(sqlite3_prepare_v2(raw,"SELECT container_key FROM store",-1,&rawStatement,nullptr)!=SQLITE_OK)
+        fail("legacy object database identity is unavailable");
+    struct Finalize {sqlite3_stmt *statement;~Finalize(){sqlite3_finalize(statement);}} done{rawStatement};
+    if(sqlite3_step(rawStatement)!=SQLITE_ROW || sqlite3_column_type(rawStatement,0)!=SQLITE_TEXT)
+        fail("legacy object database identity is unavailable");
+    const auto *identity=sqlite3_column_text(rawStatement,0);
+    const auto length=sqlite3_column_bytes(rawStatement,0);
+    if(!identity || length<0 || std::string(reinterpret_cast<const char *>(identity),std::size_t(length))!=container ||
+       sqlite3_step(rawStatement)!=SQLITE_DONE) fail("legacy object database identity does not match");
+    requireEmptyLegacyJournals(database);
+}
+/// Some SQLite builds cannot open an idle WAL-mode database read-only until
+/// its empty coordination files exist. Prepare only those disposable files;
+/// query-only mode prevents modifying records or checkpointing historical data.
+void prepareLegacyReadSidecars(const fs::path &directory,const std::string &container) {
+    const auto database=directory/"objects.sqlite3";
+    const auto present=[&](const char *suffix) {
+        auto sidecar=database;sidecar+=suffix;
+        const auto status=fs::symlink_status(sidecar);
+        return fs::is_regular_file(status) && !fs::is_symlink(status);
+    };
+    if(present("-wal") && present("-shm"))return;
+    const auto filename=database.generic_u8string();
+    sqlite3 *raw=nullptr;
+    int flags=SQLITE_OPEN_READWRITE|SQLITE_OPEN_FULLMUTEX;
+#ifdef SQLITE_OPEN_NOFOLLOW
+    flags|=SQLITE_OPEN_NOFOLLOW;
+#endif
+    const auto opened=sqlite3_open_v2(reinterpret_cast<const char *>(filename.c_str()),&raw,flags,nullptr);
+    struct Close {sqlite3 *db;~Close(){if(db)sqlite3_close(db);}} close{raw};
+    if(opened!=SQLITE_OK || !raw)fail("cannot prepare legacy SQLite coordination files");
+    int persistent=1;
+    if(sqlite3_file_control(raw,"main",SQLITE_FCNTL_PERSIST_WAL,&persistent)!=SQLITE_OK ||
+       sqlite3_exec(raw,"PRAGMA query_only=ON",nullptr,nullptr,nullptr)!=SQLITE_OK)
+        fail("cannot protect legacy SQLite coordination files");
+    sqlite3_stmt *statement=nullptr;
+    if(sqlite3_prepare_v2(raw,"SELECT container_key FROM store",-1,&statement,nullptr)!=SQLITE_OK)
+        fail("legacy object database identity is unavailable");
+    struct Finalize {sqlite3_stmt *statement;~Finalize(){sqlite3_finalize(statement);}} done{statement};
+    if(sqlite3_step(statement)!=SQLITE_ROW || sqlite3_column_type(statement,0)!=SQLITE_TEXT)
+        fail("legacy object database identity is unavailable");
+    const auto *identity=sqlite3_column_text(statement,0);
+    const auto length=sqlite3_column_bytes(statement,0);
+    if(!identity || length<0 || std::string(reinterpret_cast<const char *>(identity),std::size_t(length))!=container ||
+       sqlite3_step(statement)!=SQLITE_DONE) fail("legacy object database identity does not match");
+}
 bool below(const fs::path &p, const fs::path &root) {
     const auto rel = p.lexically_relative(root); return !rel.empty() && *rel.begin() != ".." && !rel.is_absolute();
 }
@@ -176,14 +309,6 @@ std::string textValue(const std::vector<OntologyStatement> &values, std::string_
     for (const auto &item : values) if (item.propertyKey == key)
         if (const auto *value = std::get_if<std::string>(&item.value.data)) return *value;
     return {};
-}
-std::string mediaType(const fs::path &p) {
-    auto ext = text(p.extension()); std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    if (ext == ".png") return "image/png";
-    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
-    if (ext == ".iisc") return "application/vnd.iisacc.canvas";
-    if (ext == ".txt" || ext == ".md") return "text/plain";
-    return "application/octet-stream";
 }
 }
 class FileRepository::Impl {
@@ -449,9 +574,7 @@ FileRepository::FileRepository(fs::path root, std::string container, std::vector
     d->check(); const auto state = d->root / ".society-file-provider";
     if (access != Access::ReadOnly && !fs::exists(state)) iiFileProvider::native::createDirectory(state);
     if (!fs::is_directory(state) || fs::canonical(state) != state) fail("private storage root is redirected or unavailable");
-    d->directory = packagePath(d->root, container);
-    if (access != Access::ReadOnly && !fs::exists(d->directory)) iiFileProvider::native::createDirectory(d->directory);
-    if (!fs::is_directory(d->directory) || fs::canonical(d->directory) != d->directory) fail("private repository redirected or unavailable");
+    d->directory = packagePath(d->root);
     // The ObjectStore creates its database exclusively and rejects a partially
     // initialized package. Coordinate that first creation across all writers
     // without placing a sentinel inside the initially empty package.
@@ -465,6 +588,13 @@ FileRepository::FileRepository(fs::path root, std::string container, std::vector
         } while (std::chrono::steady_clock::now()<until);
         if (!initialization) fail("file repository initialization is busy");
     }
+    if (!fs::exists(d->directory)) {
+        if (hasUnmigratedProvider(state))
+            fail("legacy file history requires an offline provider-layout migration");
+        if (access != Access::ReadOnly) iiFileProvider::native::createDirectory(d->directory);
+    }
+    if (!fs::is_directory(d->directory) || fs::canonical(d->directory) != d->directory)
+        fail("private repository redirected or unavailable");
     std::unique_ptr<TemporaryLease> openingIntent;
     const auto prepareCoordination = [&] {
         const auto operations = d->directory / "operations";
@@ -504,8 +634,81 @@ fs::path FileRepository::classificationDirectory(const fs::path &root, const std
         })) fail("invalid classification storage owner");
     return root / ".society-runtime" / "classifications" / section;
 }
-fs::path FileRepository::packagePath(const fs::path &root, const std::string &container) {
-    return root / ".society-file-provider" / iiFileProvider::native::sha256(container);
+fs::path FileRepository::packagePath(const fs::path &root) {
+    return root / ".society-file-provider" / "store";
+}
+fs::path FileRepository::packagePath(const fs::path &root, const std::string &) {
+    return packagePath(root);
+}
+bool FileRepository::requiresLegacyMigration(const fs::path &root) {
+    if (!root.is_absolute() || root.lexically_normal()!=root || !fs::is_directory(root) || fs::canonical(root)!=root)
+        fail("provider root is redirected or unavailable");
+    const auto state=root/".society-file-provider";
+    std::error_code error;const auto status=fs::symlink_status(state,error);
+    if (error==std::errc::no_such_file_or_directory || (!error && !fs::exists(status) && !fs::is_symlink(status))) return false;
+    if (error) fail(error.message());
+    if (fs::is_symlink(status) || !fs::is_directory(status) || fs::canonical(state)!=state)
+        fail("provider storage root is redirected");
+    const auto fixed=packagePath(root);
+    error.clear();const auto fixedStatus=fs::symlink_status(fixed,error);
+    if (error && error!=std::errc::no_such_file_or_directory) fail(error.message());
+    if (fs::exists(fixedStatus) || fs::is_symlink(fixedStatus)) {
+        if (fs::is_symlink(fixedStatus) || !fs::is_directory(fixedStatus) || fs::canonical(fixed)!=fixed)
+            fail("fixed provider directory is redirected");
+    }
+    const auto database=fixed/"objects.sqlite3";
+    error.clear();const auto current=fs::symlink_status(database,error);
+    if (error && error!=std::errc::no_such_file_or_directory) fail(error.message());
+    if (fs::exists(current) || fs::is_symlink(current)) {
+        if (fs::is_symlink(current) || !fs::is_regular_file(current)) fail("fixed provider database is redirected");
+        return false;
+    }
+    return hasUnmigratedProvider(state);
+}
+void FileRepository::migrateLegacyPackage(const fs::path &root,const fs::path &legacy,
+                                           const std::string &container) {
+    if (!root.is_absolute() || root.lexically_normal()!=root || !fs::is_directory(root) || fs::canonical(root)!=root)
+        fail("migration requires a direct, absolute container root");
+    const auto state=root/".society-file-provider";
+    if (!fs::is_directory(state) || fs::is_symlink(fs::symlink_status(state)) || fs::canonical(state)!=state)
+        fail("provider directory is unavailable or redirected");
+    if (!legacy.is_absolute() || legacy.lexically_normal()!=legacy || legacy.parent_path()!=state)
+        fail("legacy package must be a direct provider child");
+    const auto name=text(legacy.filename());
+    if (name.size()!=64 || !std::ranges::all_of(name,[](unsigned char c) {
+        return (c>='0' && c<='9') || (c>='a' && c<='f');
+    })) fail("unrecognized legacy provider package");
+    if (!fs::is_directory(legacy) || fs::is_symlink(fs::symlink_status(legacy)) || fs::canonical(legacy)!=legacy)
+        fail("legacy provider package is unavailable or redirected");
+    const auto operations=legacy/"operations";
+    if (!fs::is_directory(operations) || fs::is_symlink(fs::symlink_status(operations)) || fs::canonical(operations)!=operations)
+        fail("legacy provider operation lease is unavailable");
+    TemporaryLease rootLease(state,TemporaryLease::Mode::TryExclusive);
+    if (!rootLease.locked()) fail("provider initialization is active");
+    auto operationLease=std::make_unique<TemporaryLease>(operations,TemporaryLease::Mode::TryExclusive);
+    if (!operationLease->locked()) fail("legacy repository is in use");
+    auto stagingLease=std::make_unique<TemporaryLease>(legacy,TemporaryLease::Mode::TryExclusive);
+    if (!stagingLease->locked()) fail("legacy repository staging is in use");
+    const auto target=packagePath(root);
+    std::error_code error;
+    const auto targetStatus=fs::symlink_status(target,error);
+    if (error && error!=std::errc::no_such_file_or_directory) fail(error.message());
+    if (fs::exists(targetStatus) || fs::is_symlink(targetStatus)) fail("fixed provider package already exists");
+    // Immutable SQLite verification does not open the old DB for writing or
+    // silently ignore a pending WAL. The connection closes before the move.
+    verifyLegacyObjectStore(legacy,container);
+    prepareLegacyReadSidecars(legacy,container);
+    requireEmptyLegacyJournals(legacy/"objects.sqlite3");
+#ifdef _WIN32
+    // Windows lease handles pin directory names. Offline clients are required,
+    // so release those handles only after all cooperative work has quiesced.
+    stagingLease.reset(); operationLease.reset();
+#endif
+    if (!fs::is_directory(legacy) || fs::is_symlink(fs::symlink_status(legacy)) || fs::canonical(legacy)!=legacy)
+        fail("legacy provider package changed during migration");
+    requireEmptyLegacyJournals(legacy/"objects.sqlite3");
+    if (const auto moved=detail::moveDirectoryExclusive(legacy,target))
+        fail("cannot move legacy provider package: "+moved.message());
 }
 void FileRepository::withExclusiveOperation(const std::function<void()> &work, std::stop_token stop) {
     if (!work) fail("repository operation callback is required");
@@ -553,10 +756,8 @@ bool FileRepository::cooperativeOperation(const std::function<void(std::stop_tok
 }
 ObjectRecord FileRepository::observe(const std::string &logical, const std::optional<FileMetadata> &metadata, std::stop_token stop) {
     if (d->access == Access::ReadOnly) fail("read-only repository");
-    // An explicit file observation is a user-requested long operation. It
-    // takes priority over indexing, but a different interactive file edit may
-    // interrupt its cancellable snapshot and run before it retries. Callers
-    // that already own an operation keep their existing atomic boundary.
+    // A metadata observation yields to an interactive edit. Callers that
+    // already own an operation retain their existing coordination boundary.
     if (!d->background && !d->lockDepth) {
         ObjectRecord result;
         while (!stop.stop_requested()) {
@@ -569,28 +770,18 @@ ObjectRecord FileRepository::observe(const std::string &logical, const std::opti
     Impl::Operation operation(*d, stop);
     d->check(); if (stop.stop_requested()) fail("reconciliation cancelled");
     const auto native = d->path(logical); const auto [part, relative] = d->split(logical);
+    if (const auto owner=directoryMetadata(d->root); owner && owner->contains(text(native.lexically_relative(d->root))))
+        fail("the file is owned by the directory metadata index");
     const auto tree = FileTree(part->directory).entry(pathFromText(relative));
     if (!tree || tree.value->kind != FileTree::Kind::File) fail("choose a resident regular file");
+    const auto identity = ObjectSource::inspect(native);
+    auto current = d->store->lookupPath(logical);
+    if (!current) fail("file payload capture is disabled; use directory metadata observation");
+    if (current->sourceStamp.empty() || current->sourceStamp != identity.stamp)
+        fail("the resident file changed; its historical payload is preserved without a new snapshot");
     auto &catalog = d->catalog(part->key);
     const auto classification = catalog.registerFile(relative, metadata);
     if (!classification.metadataWritten) fail(classification.metadataError);
-    const auto identity = ObjectSource::inspect(native);
-    auto current = d->store->lookupPath(logical);
-    if (!current && d->graph->property("society:catalogKey")) {
-        const auto previous = d->graph->queryFiles({fileClass, true, {{"society:catalogKey", OntologyValue::text(classification.file.key)}, {"society:section", OntologyValue::text(part->key)}}}, {}, 2);
-        if (previous.files.size() > 1) fail("ambiguous catalog identity");
-        if (!previous.files.empty()) {
-            const auto old = previous.files.front();
-            if (fs::exists(d->path(old.path))) fail("working file identity is already resident");
-            current = d->store->move(old.key, logical, old.version, d->begin());
-        }
-    }
-    if (!current) current = d->store->importDocument(native, logical,
-        {text(native.filename()), mediaType(native), classification.file.metadata}, d->begin(), {{}, {}, stop}).file;
-    else if (current->sourceStamp != identity.stamp) {
-        ObjectSource snapshot(native, d->directory, stop, identity);
-        current = d->store->reviseFile(current->key, snapshot.path(), current->version, d->begin(), {{}, identity.stamp, stop});
-    }
     auto original = d->store->original(current->key);
     if (original.metadata.annotations != classification.file.metadata) {
         original.record = d->store->reviseMetadata(original.record.key, classification.file.metadata, original.record.version, d->begin());
@@ -600,17 +791,8 @@ ObjectRecord FileRepository::observe(const std::string &logical, const std::opti
     d->check(); return *current;
 }
 void FileRepository::captureTree(const std::string &logical, std::stop_token stop) {
-    if (inProjectPackage(pathFromText(logical).parent_path())) fail("project package internals are managed as one package");
-    d->check(); const auto root = d->path(logical);
-    if (fs::is_regular_file(root)) { observe(logical, {}, stop); return; }
-    if (!fs::is_directory(root)) fail("source is unavailable");
-    if (root.extension() == ".iiproject") fail("project package internals are managed as one package");
-    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
-        if (stop.stop_requested()) fail("capture cancelled");
-        if (it->is_directory() && it->path().extension() == ".iiproject") { it.disable_recursion_pending(); continue; }
-        if (!visible(it->path().lexically_relative(root)) || it->is_symlink()) { if (it->is_directory()) it.disable_recursion_pending(); continue; }
-        if (it->is_regular_file()) observe(logical + '/' + text(it->path().lexically_relative(root)), {}, stop);
-    }
+    (void)logical; (void)stop;
+    fail("directory payload capture is disabled; observe selected metadata instead");
 }
 FileReconciliation FileRepository::reconcile(std::stop_token stop) {
     if (d->background || d->lockDepth) fail("reconciliation cannot be nested in an operation");
@@ -644,6 +826,7 @@ FileReconciliation FileRepository::reconcile(std::stop_token stop) {
             if (!gate.interrupted()) fail("background operation interrupted");
         }
     };
+    auto directoryOwner=directoryMetadata(d->root);
     for (const auto &part : d->sections) {
         for (fs::recursive_directory_iterator it(part.directory), end; it != end; ++it) {
             if (stop.stop_requested()) fail("reconciliation cancelled");
@@ -651,10 +834,17 @@ FileReconciliation FileRepository::reconcile(std::stop_token stop) {
             if (!visible(it->path().lexically_relative(part.directory)) || it->is_symlink()) { if (it->is_directory()) it.disable_recursion_pending(); continue; }
             if (!it->is_regular_file()) continue;
             if (++result.files > 250000) fail("inventory exceeds 250000 files");
+            if (!directoryOwner) directoryOwner=directoryMetadata(d->root);
+            if (directoryOwner && directoryOwner->contains(text(it->path().lexically_relative(d->root)))) continue;
+            // A new file belongs to the lazy directory-metadata path. Do not
+            // create a legacy catalog merely because discovery encountered it.
+            std::error_code catalogError;
+            const auto catalogStatus=fs::symlink_status(part.directory/".iisacc-file-provider"/"catalog.sqlite3",catalogError);
+            if(catalogError && catalogError!=std::errc::no_such_file_or_directory)fail(catalogError.message());
+            if(!fs::exists(catalogStatus) && !fs::is_symlink(catalogStatus))continue;
+            if(fs::is_symlink(catalogStatus) || !fs::is_regular_file(catalogStatus))fail("legacy catalog is redirected");
             const auto relative = text(it->path().lexically_relative(part.directory));
             const auto path = part.key + '/' + relative;
-            const auto before = d->store->lookupPath(path);
-            std::optional<ObjectRecord> after;
             auto extension = text(it->path().extension());
             std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return char(std::tolower(c)); });
             const bool deletedModel = part.key == "deleted" &&
@@ -667,45 +857,51 @@ FileReconciliation FileRepository::reconcile(std::stop_token stop) {
                 if (!owner || !catalog.matchesIdentity(ownerKey, relative))
                     fail("private classification owner cannot be verified for " + path);
             };
-            if ((part.key == "models" || deletedModel) && !before) {
-                // Models are ordinary resident files. Their classification and
-                // stable catalog identity do not require a second copy in the
-                // immutable object store. An already tracked legacy model can
-                // still be reconnected by its prior catalog identity.
-                perform([&](std::stop_token token) {
-                    if (!fs::is_regular_file(d->path(path))) return;
-                    if (token.stop_requested()) fail("reconciliation cancelled");
-                    auto &catalog = d->catalog(part.key);
-                    verifyClassification();
-                    const auto previous = catalog.lookupPath(relative);
-                    if (previous) {
-                        // A different file at an old pathname must not inherit
-                        // the old catalog identity merely because names match.
-                        try { (void)catalog.read(previous->key, 0, 1); }
-                        catch (const std::exception &) { fail("model catalog identity conflict; resolve the existing entry before indexing"); }
-                    }
-                    const auto registration = catalog.registerFile(relative);
-                    if (!registration.metadataWritten) fail(registration.metadataError);
-                    if (d->graph->property("society:catalogKey")) {
-                        std::vector<OntologyCondition> conditions{{"society:catalogKey", OntologyValue::text(registration.file.key)}};
-                        if (!deletedModel) conditions.push_back({"society:section", OntologyValue::text(part.key)});
-                        const auto legacy = d->graph->queryFiles({fileClass, true, conditions}, {}, 2);
-                        if (legacy.files.size() > 1) fail("ambiguous catalog identity");
-                        if (!legacy.files.empty()) after = observe(path, {}, token);
-                    }
-                    if (!previous || previous->revision != registration.file.revision) ++result.changed;
-                });
-                continue;
-            }
             perform([&](std::stop_token token) {
                 // A foreground rename can remove this candidate while intake
                 // yields. Its destination is discovered by a later pass.
-                if (fs::is_regular_file(d->path(path))) {
-                    verifyClassification();
-                    after = observe(path, {}, token);
+                if (!fs::is_regular_file(d->path(path))) return;
+                Impl::Operation operation(*d, token);
+                d->check();
+                if (token.stop_requested()) fail("reconciliation cancelled");
+                auto &catalog = d->catalog(part.key);
+                auto previous = catalog.lookupPath(relative);
+                if (!previous) previous=catalog.lookupIdentity(relative);
+                if (!previous) return;
+                verifyClassification();
+                if (previous && !catalog.matchesIdentity(previous->key, relative))
+                    fail("catalog identity conflict; resolve the existing entry before indexing");
+                const auto registration = catalog.registerFile(relative);
+                if (!registration.metadataWritten) fail(registration.metadataError);
+                // A catalog identity can reconnect a previously recorded file
+                // after a native move. Move its existing journal only: routine
+                // discovery never captures the file's current payload.
+                auto current = d->store->lookupPath(path);
+                if (!current && d->graph->property("society:catalogKey")) {
+                    std::vector<OntologyCondition> conditions{{"society:catalogKey", OntologyValue::text(registration.file.key)}};
+                    if (!deletedModel) conditions.push_back({"society:section", OntologyValue::text(part.key)});
+                    const auto legacy = d->graph->queryFiles({fileClass, true, conditions}, {}, 2);
+                    if (legacy.files.size() > 1) fail("ambiguous catalog identity");
+                    if (!legacy.files.empty() && legacy.files.front().path != path) {
+                        const auto old = legacy.files.front();
+                        if (fs::exists(d->path(old.path))) fail("working file identity is already resident");
+                        current = d->store->move(old.key, path, old.version, d->begin());
+                    }
                 }
+                if (current) {
+                    // Existing recorded identities still receive classification
+                    // updates. Metadata revisions reuse the already stored
+                    // blocks and never ingest the resident file's new bytes.
+                    auto original = d->store->original(current->key);
+                    if (original.metadata.annotations != registration.file.metadata) {
+                        original.record = d->store->reviseMetadata(original.record.key, registration.file.metadata,
+                                                                   original.record.version, d->begin());
+                        original.metadata.annotations = registration.file.metadata;
+                    }
+                    d->project(*current, original, registration.file.metadata, registration.file.key);
+                }
+                if (!previous || previous->revision != registration.file.revision) ++result.changed;
             });
-            if (after && (!before || before->version != after->version)) ++result.changed;
         }
     }
     // A failed/cancelled/partial scan never reaches deletion reconciliation.
@@ -784,7 +980,112 @@ void FileRepository::removed(const std::string &path) {
         }
     }
 }
+std::vector<FilePurgeGuard> FileRepository::prepareFinalDeletion(const std::string &path) {
+    Impl::Operation operation(*d);d->check();(void)d->path(path);
+    if(d->access==Access::ReadOnly)fail("read-only repository");
+    std::vector<FilePurgeGuard> guards;std::int64_t after=0;
+    for(;;) {
+        const auto page=d->store->index(after,1024);if(page.empty())break;
+        for(const auto &entry:page) {
+            after=entry.indexKey;if(!selected(entry.path,path))continue;
+            const auto native=d->path(entry.path);
+            const auto status=fs::symlink_status(native);
+            if(fs::is_symlink(status) || !fs::is_regular_file(status))
+                fail("legacy file identity cannot be verified before final deletion");
+            const auto [section,relative]=d->split(entry.path);
+            auto &owner=d->catalog(section->key);
+            const auto classification=owner.lookupPath(relative);
+            if(!classification || !owner.matchesIdentity(classification->key,relative))
+                fail("legacy classification owner cannot be verified before final deletion");
+            const auto values=statements(*d->graph,OntologyResource::file(entry.key));
+            if(textValue(values,"society:catalogKey")!=classification->key)
+                fail("legacy object and classification owner disagree");
+            // A saved query is another user's object, not a disposable part
+            // of the selected file. Check it while the native file is intact.
+            const auto rawKey=d->store->original(entry.key).record.key;
+            std::string directoryCursor;
+            for (;;) {
+                const auto directories=d->graph->directories({},directoryCursor,256);
+                for (const auto &directory:directories) {
+                    for (const auto &condition:directory.query.conditions) if (condition.equals) {
+                        const auto *target=std::get_if<OntologyResource>(&condition.equals->data);
+                        if (target && target->kind==OntologyResourceKind::File &&
+                            (target->key==entry.key || target->key==rawKey))
+                            fail("a saved semantic directory still references the file");
+                    }
+                    directoryCursor=directory.path;
+                }
+                if (directories.size()<256) break;
+            }
+            FilePurgeGuard guard;
+            guard.path=entry.path;guard.key=entry.key;guard.version=entry.version;guard.catalogKey=classification->key;
+            for(const auto &part:d->sections) {
+                if(!fs::exists(part.directory/".iisacc-file-provider"/"catalog.sqlite3"))continue;
+                auto &catalog=d->catalog(part.key);
+                if(const auto found=catalog.lookup(guard.catalogKey))
+                    guard.catalogs.push_back({part.key,found->key,found->revision});
+            }
+            const auto entitlementPath=d->entitlementPath(entry.key);
+            std::error_code error;const auto entitlementStatus=fs::symlink_status(entitlementPath,error);
+            if(error && error!=std::errc::no_such_file_or_directory)fail(error.message());
+            if(fs::exists(entitlementStatus) || fs::is_symlink(entitlementStatus)) {
+                if(fs::is_symlink(entitlementStatus) || !fs::is_regular_file(entitlementStatus) ||
+                   fs::canonical(entitlementPath)!=entitlementPath)fail("legacy entitlement is redirected");
+                guard.entitlement=iiFileProvider::native::File::read(entitlementPath,65536);
+                if(guard.entitlement!=textValue(values,"society:entitlement"))
+                    fail("legacy entitlement differs from its indexed owner");
+                guard.hasEntitlement=true;
+            }
+            guards.push_back(std::move(guard));
+        }
+    }
+    return guards;
+}
+void FileRepository::finalizeDeletion(const std::vector<FilePurgeGuard> &guards) {
+    Impl::Operation operation(*d);d->check();
+    if(d->access==Access::ReadOnly)fail("read-only repository");
+    // Validate every selected object and catalog again before purging any one.
+    for(const auto &guard:guards) {
+        std::error_code pathError;const auto status=fs::symlink_status(d->path(guard.path),pathError);
+        if(pathError && pathError!=std::errc::no_such_file_or_directory)fail(pathError.message());
+        if(fs::exists(status) || fs::is_symlink(status))fail("refusing to purge a resident or redirected file");
+        const auto current=d->store->lookup(guard.key);
+        if(!current || current->deleted || current->path!=guard.path || current->version!=guard.version ||
+           !d->store->validate(guard.key,guard.version,false))fail("legacy object changed before final deletion");
+        const auto values=statements(*d->graph,OntologyResource::file(guard.key));
+        if(textValue(values,"society:catalogKey")!=guard.catalogKey)fail("legacy classification changed before final deletion");
+        for(const auto &item:guard.catalogs) {
+            const auto found=d->catalog(item.section).lookup(item.key);
+            if(!found || found->revision!=item.revision)fail("legacy catalog changed before final deletion");
+        }
+        const auto entitlementPath=d->entitlementPath(guard.key);
+        std::error_code error;const auto entitlementStatus=fs::symlink_status(entitlementPath,error);
+        if(error && error!=std::errc::no_such_file_or_directory)fail(error.message());
+        if(guard.hasEntitlement) {
+            if(fs::is_symlink(entitlementStatus) || !fs::is_regular_file(entitlementStatus) || fs::canonical(entitlementPath)!=entitlementPath ||
+               iiFileProvider::native::File::read(entitlementPath,65536)!=guard.entitlement)
+                fail("legacy entitlement changed before final deletion");
+        } else if(fs::exists(entitlementStatus) || fs::is_symlink(entitlementStatus)) fail("an unexpected entitlement appeared before final deletion");
+    }
+    for(const auto &guard:guards) {
+        const auto tombstone=d->store->erase(guard.key,guard.version,d->begin());
+        d->store->purgeDocument(guard.key,tombstone.version);
+        for(const auto &item:guard.catalogs)d->catalog(item.section).forget(item.key,item.revision);
+        if(guard.hasEntitlement && !iiFileProvider::native::File::remove(d->entitlementPath(guard.key)))
+            fail("selected legacy entitlement could not be removed");
+    }
+}
 std::optional<ObjectRecord> FileRepository::lookup(const std::string &path) const { d->check(); (void)d->split(path); return d->store->lookupPath(path); }
+bool FileRepository::ownsResidentFile(const std::string &path) const {
+    d->check();const auto [section,relative]=d->split(path);
+    const auto record=d->store->lookupPath(path);
+    if (!record || record->deleted || !fs::exists(section->directory/".iisacc-file-provider/catalog.sqlite3")) return false;
+    auto &catalog=d->catalog(section->key);
+    const auto classified=catalog.lookupPath(relative);
+    if (!classified || !catalog.matchesIdentity(classified->key,relative)) return false;
+    const auto values=statements(*d->graph,OntologyResource::file(record->key));
+    return textValue(values,"society:catalogKey")==classified->key;
+}
 std::optional<ResourceRecord> FileRepository::resource(const std::string &path) const {
     const auto file = lookup(path);
     if (!file || file->deleted) return {};
@@ -897,7 +1198,12 @@ OntologyPage FileRepository::findResourceAttribute(const std::string &key, const
             const auto [section, relative] = d->split(entry.path);
             const auto file = FileTree(section->directory).entry(pathFromText(relative));
             const auto current = d->store->lookupPath(entry.path);
-            return !file || file.value->kind != FileTree::Kind::File || !current || current->key != entry.key;
+            if (!file || file.value->kind != FileTree::Kind::File || !current || current->key != entry.key) return true;
+            // The same pathname may now name a different native object. Do not
+            // attach the former object's attributes to the new path occupant.
+            auto &catalog = d->catalog(section->key);
+            const auto classified = catalog.lookupPath(relative);
+            return !classified || !catalog.matchesIdentity(classified->key, relative);
         } catch (...) { return true; }
     });
     return page;
@@ -905,11 +1211,15 @@ OntologyPage FileRepository::findResourceAttribute(const std::string &key, const
 RawEnvelope FileRepository::original(const std::string &key) const { d->check(); return d->store->original(key); }
 FilePage FileRepository::search(const std::string &section, const FileFilter &filter, const std::optional<FileCursor> &cursor, std::size_t limit) const {
     if (d->access == Access::ReadOnly && !fs::exists(d->section(section).directory / ".iisacc-file-provider/catalog.sqlite3")) { d->check(); return {}; }
-    d->check(); auto page = d->catalog(section).search(filter, cursor, limit);
+    d->check(); auto &catalog = d->catalog(section); auto page = catalog.search(filter, cursor, limit);
     std::erase_if(page.files, [&](const auto &row) {
-        const auto path = section + '/' + row.path;
-        const auto file = d->store->lookupPath(path);
-        return (!file && section != "models") || !fs::is_regular_file(d->path(path));
+        try {
+            const auto path = section + '/' + row.path;
+            // Results are observations, not pinned handles: recheck that the
+            // catalog's physical identity still occupies the recorded path.
+            return !fs::is_regular_file(d->path(path)) ||
+                   !catalog.matchesIdentity(row.key, row.path);
+        } catch (...) { return true; }
     });
     d->check(); return page;
 }

@@ -3,6 +3,7 @@
 #include <iiFileProviderNative.h>
 #include <File.h>
 #include <FileCatalog.h>
+#include <DirectoryMetadataIndex.h>
 #include <SharedStorage.h>
 #include <StorageMap.h>
 #include <StorageDirectoryModel.h>
@@ -546,6 +547,53 @@ public:
         CTEST_COMPARE(iiFileProvider::native::File::read(base / "legacy.safetensor"), checkpoint);
         CTEST_COMPARE(iiFileProvider::native::File::read(base / "legacy.onnx"), std::string("untouched ONNX bytes"));
         CTEST_COMPARE(iiFileProvider::native::File::read(base / "legacy.gguf"), std::string("untouched GGUF bytes"));
+    }
+    void fileInformationLoadsDirectoryMetadataOnlyWhenRequested() {
+        QTemporaryDir fixture(QDir::current().filePath("lazy-file-info-XXXXXX.societycontainer"));
+        CTEST_CHECK(fixture.isValid()); CTEST_CHECK(SocietyDrive::create(fixture.path()));
+        const auto root=std::filesystem::path(fixture.path().toStdU16String());
+        const auto selected=fixture.filePath("Files/selected.txt"),other=fixture.filePath("Files/other.txt");
+        write(selected,"selected contents"); write(other,"unselected contents");
+        const auto native=std::filesystem::path(selected.toStdU16String());
+        (void)iiFileProvider::native::Presentation::prepare(native);
+        iiFileProvider::DirectoryMetadataIndex index(root,iiFileProvider::DirectoryMetadataIndex::Access::Create);
+        const auto document=index.indexAsset("Files/selected.txt");
+        CTEST_CHECK(!QFileInfo::exists(other+".iisacc.json"));
+        const auto storage=SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+        QString error; const auto info=storage->fileInformation(StoreSection::Files,"selected.txt",&error);
+        CTEST_CHECK_MESSAGE(!info.isEmpty(),qPrintable(error));
+        CTEST_COMPARE(info.value("classification").toObject().value("status").toString(),QStringLiteral("ready"));
+        CTEST_COMPARE(info.value("classification").toObject().value("fileKey").toString(),
+                      QJsonDocument::fromJson(QByteArray::fromStdString(document)).object().value("fileKey").toString());
+        const auto firstClassification=info.value("classification").toObject();
+        CTEST_COMPARE(firstClassification.value("contentDigestStatus").toString(),QStringLiteral("current"));
+        CTEST_COMPARE(firstClassification.value("contentDigest").toObject().value("value").toString(),
+                      QStringLiteral("e7e15670f13af264efdaaa5275715f63d687c89a5e6ca5143a268ece7bd5edad"));
+        const auto firstManaged=info.value("managed").toObject();
+        CTEST_COMPARE(firstManaged.value("status").toString(),QStringLiteral("ready"));
+        CTEST_COMPARE(firstManaged.value("hashStatus").toString(),QStringLiteral("current"));
+        CTEST_COMPARE(firstManaged.value("resource").toObject().value("id"),firstClassification.value("fileKey"));
+        CTEST_COMPARE(firstManaged.value("resource").toObject().value("hashes").toObject().value("sha256"),
+                      firstClassification.value("contentDigest").toObject().value("value"));
+        CTEST_CHECK(!firstManaged.contains("rawKey"));
+        CTEST_CHECK(!QFileInfo::exists(other+".iisacc.json"));
+        CTEST_CHECK(!QDir(fixture.filePath(".society-file-provider")).exists());
+        CTEST_CHECK_MESSAGE(storage->reconcileFiles(&error),qPrintable(error));
+        CTEST_CHECK(index.read("Files/selected.txt")==document);
+        CTEST_CHECK(!QFileInfo::exists(fixture.filePath(".society-runtime/classifications/files/selected.txt.iisacc.json")));
+        write(selected,"changed in place"); (void)iiFileProvider::native::Presentation::prepare(native);
+        const auto changed=storage->fileInformation(StoreSection::Files,"selected.txt",&error);
+        CTEST_COMPARE(changed.value("classification").toObject().value("contentDigestStatus").toString(),QStringLiteral("stale"));
+        CTEST_CHECK(!changed.value("classification").toObject().contains("contentDigest"));
+        CTEST_COMPARE(changed.value("managed").toObject().value("hashStatus").toString(),QStringLiteral("stale"));
+        CTEST_CHECK(changed.value("managed").toObject().value("resource").toObject().value("hashes").toObject().isEmpty());
+        CTEST_CHECK(QFile::rename(selected,fixture.filePath("Files/retained.txt")));
+        write(selected,"different replacement");
+        (void)iiFileProvider::native::Presentation::prepare(native);
+        const auto replacement=storage->fileInformation(StoreSection::Files,"selected.txt",&error);
+        CTEST_COMPARE(replacement.value("classification").toObject().value("status").toString(),QStringLiteral("invalid"));
+        CTEST_COMPARE(iiFileProvider::native::File::read(native),std::string("different replacement"));
+        iiFileProvider::native::Presentation::cancelPending(root);
     }
     void fileInformationExposesProviderPresentationAndClassification() {
         QTemporaryDir fixture(QDir::current().filePath("rich-information-XXXXXX.societycontainer")); CTEST_CHECK(fixture.isValid());
@@ -1550,6 +1598,7 @@ int main(int argc, char** argv)
     runner.run("staleDirectorySnapshotNeverExposesProviderMetadata", [&] { scoped([&] { tests.staleDirectorySnapshotNeverExposesProviderMetadata(); }); });
     runner.run("daemonInventoryRestoresBeforeLiveValidation", [&] { scoped([&] { tests.daemonInventoryRestoresBeforeLiveValidation(); }); });
     runner.run("modelInventoryExcludesOnnxAndKeepsGguf", [&] { scoped([&] { tests.modelInventoryExcludesOnnxAndKeepsGguf(); }); });
+    runner.run("fileInformationLoadsDirectoryMetadataOnlyWhenRequested", [&] { scoped([&] { tests.fileInformationLoadsDirectoryMetadataOnlyWhenRequested(); }); });
     runner.run("fileInformationExposesProviderPresentationAndClassification", [&] { scoped([&] { tests.fileInformationExposesProviderPresentationAndClassification(); }); });
     runner.run("externalFilesReceiveProviderDetailsAndPreviewWithoutAnAppSave", [&] { scoped([&] { tests.externalFilesReceiveProviderDetailsAndPreviewWithoutAnAppSave(); }); });
     runner.run("generatedPngPublicationPreservesBytesAndRejectsCollisionsAndRedirects", [&] { scoped([&] { tests.generatedPngPublicationPreservesBytesAndRejectsCollisionsAndRedirects(); }); });

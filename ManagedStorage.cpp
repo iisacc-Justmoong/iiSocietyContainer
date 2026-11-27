@@ -5,11 +5,14 @@
 #include "src/FileTreePaths.h"
 #include <iiFileProviderDevice.h>
 #include <ObjectSource.h>
+#include <DirectoryMetadataIndex.h>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSysInfo>
 #include <algorithm>
 #include <array>
@@ -34,6 +37,79 @@ std::vector<std::string> strings(const QJsonValue &value) {
     if (!value.isArray()) throw std::runtime_error("Search terms require an array.");
     std::vector<std::string> result; for (const auto &v : value.toArray()) result.push_back(stringValue(v)); return result;
 }
+/// Register a selected native asset without capturing its payload. Existing
+/// private classifications remain under their verified legacy catalog owner;
+/// newly observed assets receive a directory-owned metadata document.
+void recordMetadata(const SharedStorage &storage, StoreSection section, const QString &relative,
+                    std::stop_token stop) {
+    if (stop.stop_requested()) throw std::runtime_error("file recording cancelled");
+    QString error;
+    const auto path = storage.filePath(section, relative, &error);
+    if (path.isEmpty() || relative.isEmpty()) throw std::runtime_error(error.isEmpty() ? "Choose a resident file." : utf8(error));
+    const auto root = detail::nativePath(storage.drive().rootPath());
+    if (FileRepository::requiresLegacyMigration(root))
+        throw std::runtime_error("Legacy file history requires offline migration before recording.");
+    const auto native = detail::nativePath(path);
+    const auto sectionRoot = detail::nativePath(storage.drive().sectionPath(section));
+    const auto logical = storage.managedFilePath(section, relative);
+    const auto catalogRelative = logical.substr(logical.find('/') + 1);
+    auto privateDocument = FileRepository::classificationDirectory(root, utf8(storeSectionKey(section))) /
+                           native.lexically_relative(sectionRoot);
+    privateDocument += ".iisacc.json";
+    std::error_code problem;
+    const auto status = std::filesystem::symlink_status(privateDocument, problem);
+    if (problem && problem != std::errc::no_such_file_or_directory) throw std::runtime_error(problem.message());
+    if (std::filesystem::exists(status) || std::filesystem::is_symlink(status)) {
+        if (std::filesystem::is_symlink(status) || !std::filesystem::is_regular_file(status))
+            throw std::runtime_error("The existing classification is redirected.");
+        FileCatalog catalog(sectionRoot, FileCatalog::Access::Create,
+                            FileRepository::classificationDirectory(root, utf8(storeSectionKey(section))));
+        const auto previous = catalog.lookupPath(catalogRelative);
+        if (!previous || !catalog.matchesIdentity(previous->key, catalogRelative) ||
+            FileCatalog::classificationOwnerAt(native, privateDocument) != previous->key)
+            throw std::runtime_error("The existing classification owner cannot be verified.");
+        const auto updated = catalog.registerFile(catalogRelative);
+        if (!updated.metadataWritten) throw std::runtime_error(updated.metadataError);
+        return;
+    }
+    // The catalog can retain ownership after its sidecar was removed or its
+    // file was renamed externally. Do not assign a second metadata owner.
+    const auto catalogPath = sectionRoot / ".iisacc-file-provider" / "catalog.sqlite3";
+    problem.clear();
+    const auto catalogStatus = std::filesystem::symlink_status(catalogPath, problem);
+    if (problem && problem != std::errc::no_such_file_or_directory) throw std::runtime_error(problem.message());
+    if (std::filesystem::exists(catalogStatus) || std::filesystem::is_symlink(catalogStatus)) {
+        FileCatalog catalog(sectionRoot, FileCatalog::Access::ReadOnly,
+                            FileRepository::classificationDirectory(root, utf8(storeSectionKey(section))));
+        const auto existing=catalog.lookupPath(catalogRelative);
+        const auto byIdentity=catalog.lookupIdentity(catalogRelative);
+        if (existing || byIdentity) {
+            if (!existing || !byIdentity || existing->key!=byIdentity->key ||
+                !catalog.matchesIdentity(existing->key,catalogRelative))
+                throw std::runtime_error("The existing catalog owner requires classification reconciliation.");
+            auto adjacent=native; adjacent += ".iisacc.json";
+            if (FileCatalog::classificationOwnerAt(native,adjacent)!=existing->key)
+                throw std::runtime_error("The existing catalog sidecar cannot be verified.");
+            const auto supplied=QJsonDocument::fromJson(QByteArray::fromStdString(
+                FileCatalog::classificationDocumentAt(native,adjacent))).object();
+            const auto expected=QJsonDocument::fromJson(QByteArray::fromStdString(catalog.metadataDocument(existing->key))).object();
+            if (supplied.value("revision")!=expected.value("revision") || supplied.value("metadata")!=expected.value("metadata") ||
+                supplied.value("collections")!=expected.value("collections"))
+                throw std::runtime_error("The existing catalog sidecar differs from its owner.");
+            return;
+        }
+    }
+    if (std::filesystem::exists(FileRepository::packagePath(root) / "objects.sqlite3")) {
+        const auto repository = storage.fileRepository({}, FileRepository::Access::ReadOnly);
+        if (repository->lookup(logical))
+            throw std::runtime_error("The existing file history requires classification reconciliation.");
+    }
+    const auto addressBytes = native.lexically_relative(root).generic_u8string();
+    const std::string address(reinterpret_cast<const char *>(addressBytes.data()), addressBytes.size());
+    DirectoryMetadataIndex index(root, DirectoryMetadataIndex::Access::Create);
+    if (stop.stop_requested()) throw std::runtime_error("file recording cancelled");
+    (void)index.observeAsset(address);
+}
 QJsonObject row(const ObjectRecord &file) {
     return {{"objectKey", qtext(file.key)}, {"path", qtext(file.path)}, {"version", number(file.version)},
         {"sessionKey", qtext(file.sessionKey)}, {"sha256", qtext(file.sha256)}, {"size", number(file.size)}};
@@ -45,6 +121,50 @@ QJsonObject cursorJson(const FileCursor &cursor) {
 QJsonObject cursorJson(const OntologyCursor &cursor) {
     return {{"revision", number(cursor.revision)}, {"fileSequence", number(cursor.fileSequence)},
         {"afterIndexKey", number(cursor.afterIndexKey)}, {"fingerprint", qtext(cursor.fingerprint)}};
+}
+/// Split query and metadata into case-insensitive Unicode word prefixes. The
+/// local projection is read on demand and is never persisted into SQLite.
+QStringList searchWords(const QString &value) {
+    const auto normalized=value.normalized(QString::NormalizationForm_D).toCaseFolded();
+    static const QRegularExpression marks(QStringLiteral("\\p{M}+"), QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression words(QStringLiteral("[\\p{L}\\p{N}]+"), QRegularExpression::UseUnicodePropertiesOption);
+    auto clean=normalized; clean.remove(marks);
+    QStringList result; auto matches=words.globalMatch(clean);
+    while (matches.hasNext()) result.append(matches.next().captured());
+    return result;
+}
+/// Match the ordinary catalog filters against a validated sidecar document.
+bool matchesDirectoryMetadata(const QString &relative,const QJsonObject &document,const FileFilter &filter) {
+    const auto metadata=document.value("metadata").toObject();
+    const auto prefix=qtext(filter.pathPrefix);
+    if (!prefix.isEmpty() && relative!=prefix && !relative.startsWith(prefix+'/')) return false;
+    const auto rating=metadata.value("rating").toInt();
+    if (filter.minimumRating && rating<int(*filter.minimumRating)) return false;
+    constexpr std::array<const char *,8> colors{"none","red","orange","yellow","green","blue","purple","gray"};
+    if (!filter.colors.empty() && metadata.value("color").toString()!=colors.at(std::size_t(filter.colors.front()))) return false;
+    QStringList keywords;
+    for (const auto &value:metadata.value("keywords").toArray()) keywords.append(value.toString().normalized(QString::NormalizationForm_C).toCaseFolded());
+    for (const auto &term:filter.allKeywords) if (!keywords.contains(qtext(term).normalized(QString::NormalizationForm_C).toCaseFolded())) return false;
+    if (!filter.collections.empty()) {
+        bool found=false; const auto members=metadata.value("collections").toArray();
+        for (const auto &term:filter.collections) for (const auto &value:members) if (value.toString()==qtext(term)) found=true;
+        if (!found) return false;
+    }
+    const auto fields=metadata.value("fields").toObject();
+    for (const auto &[key,value]:filter.fields) if (fields.value(qtext(key)).toString()!=qtext(value)) return false;
+    if (!filter.text.empty()) {
+        const auto wanted=searchWords(qtext(filter.text));
+        if (wanted.isEmpty() || wanted.size()>32) throw std::runtime_error("Search needs one to 32 word prefixes.");
+        QString text=relative+' '+metadata.value("title").toString()+' '+metadata.value("description").toString();
+        for (const auto &value:metadata.value("keywords").toArray()) text+=' '+value.toString();
+        for (auto it=fields.begin();it!=fields.end();++it) text+=' '+it.key()+' '+it.value().toString();
+        const auto available=searchWords(text);
+        for (const auto &word:wanted) {
+            bool found=false; for (const auto &candidate:available) if (candidate.startsWith(word)) {found=true;break;}
+            if (!found) return false;
+        }
+    }
+    return true;
 }
 OntologyValue ontologyValue(const QJsonObject &value) {
     const auto kind = value.value("kind").toString();
@@ -67,7 +187,7 @@ std::unique_ptr<FileRepository> SharedStorage::fileRepository(FileRepositoryCont
     if (!m_drive.isReady()) throw std::runtime_error("The Society drive is not ready.");
     if (context.work.application.empty()) context.work.application = utf8(QCoreApplication::applicationName().isEmpty() ? QStringLiteral("Society") : QCoreApplication::applicationName());
     if (context.work.applicationVersion.empty()) context.work.applicationVersion = utf8(QCoreApplication::applicationVersion());
-    const auto repositoryId = m_drive.storageKind() == SocietyDrive::StorageKind::LogicalDisk ? m_drive.storageIdentifier() : m_drive.identifier();
+    const auto repositoryId = m_drive.storageIdentifier();
     if (context.work.project.empty()) context.work.project = utf8(repositoryId);
     if (context.device.empty()) context.device = utf8(QSysInfo::machineHostName());
     std::vector<FileRepositorySection> sections;
@@ -93,34 +213,35 @@ bool SharedStorage::recordFile(StoreSection section, const QString &relative, QS
 }
 bool SharedStorage::recordFile(StoreSection section, const QString &relative, QString *error, FileRepositoryContext context, std::stop_token stop) const {
     try {
-        if (stop.stop_requested()) throw std::runtime_error("file recording cancelled");
-        const auto path = filePath(section, relative, error); if (path.isEmpty() || relative.isEmpty()) return false;
-        if (context.work.document.empty()) context.work.document = utf8(storeSectionKey(section) + '/' + relative);
-        fileRepository(std::move(context), FileRepository::Access::ReadWrite, FileRepository::Intent::UserJob)
-            ->observe(managedFilePath(section, relative), {}, stop);
+        (void)context;
+        recordMetadata(*this, section, relative, stop);
         if (error) error->clear(); return true;
     } catch (const std::exception &e) { if (error) *error = QString::fromUtf8(e.what()); return false; }
 }
 bool SharedStorage::recordFileForUserJob(StoreSection section, const QString &relative, QString *error,
                                          FileRepositoryContext context, std::stop_token stop) const {
     try {
-        if (stop.stop_requested()) throw std::runtime_error("file recording cancelled");
-        const auto path = filePath(section, relative, error); if (path.isEmpty() || relative.isEmpty()) return false;
-        if (context.work.document.empty()) context.work.document = utf8(storeSectionKey(section) + '/' + relative);
-        const auto logical = managedFilePath(section, relative);
-        auto repository = fileRepository(std::move(context), FileRepository::Access::ReadWrite, FileRepository::Intent::UserJob);
-        while (!stop.stop_requested()) {
-            if (repository->tryUserJobOperation([&](std::stop_token token) {
-                repository->observe(logical, {}, token);
-            }, stop)) {
-                if (error) error->clear(); return true;
-            }
-        }
-        throw std::runtime_error("file recording cancelled");
+        (void)context;
+        recordMetadata(*this, section, relative, stop);
+        if (error) error->clear(); return true;
     } catch (const std::exception &e) { if (error) *error = QString::fromUtf8(e.what()); return false; }
 }
 bool SharedStorage::reconcileFiles(QString *error, std::stop_token stop) const {
     try {
+        if (stop.stop_requested()) throw std::runtime_error("file reconciliation cancelled");
+        if (!m_drive.isReady()) throw std::runtime_error("The Society drive is not ready.");
+        const auto database=FileRepository::packagePath(detail::nativePath(m_drive.rootPath()))/"objects.sqlite3";
+        std::error_code problem;const auto status=std::filesystem::symlink_status(database,problem);
+        if (problem && problem!=std::errc::no_such_file_or_directory) throw std::runtime_error(problem.message());
+        if (!std::filesystem::exists(status) && !std::filesystem::is_symlink(status)) {
+            // New containers are observed lazily by the directory metadata
+            // owner; routine reconciliation must not create a legacy store.
+            if (FileRepository::requiresLegacyMigration(detail::nativePath(m_drive.rootPath())))
+                throw std::runtime_error("Legacy file history requires offline migration before reconciliation.");
+            if (error) error->clear(); return true;
+        }
+        if (std::filesystem::is_symlink(status) || !std::filesystem::is_regular_file(status))
+            throw std::runtime_error("The legacy object database is redirected.");
         std::atomic_bool cancelled{stop.stop_requested()};
         std::stop_callback onStop(stop, [&] { cancelled.store(true); });
         QStringList warnings = detail::isolateLegacyClassifications(m_drive, stop, false);
@@ -169,10 +290,63 @@ QStringList SharedStorage::repairModelCompanions(QStringList *errors, const std:
 QJsonObject SharedStorage::fileTracking(StoreSection section, const QString &relative, QString *error) const {
     try {
         if (filePath(section, relative, error).isEmpty()) return {};
-        const auto repositoryId = m_drive.storageKind() == SocietyDrive::StorageKind::LogicalDisk ? m_drive.storageIdentifier() : m_drive.identifier();
+        const auto repositoryId = m_drive.storageIdentifier();
         const auto logical = managedFilePath(section, relative);
+        // A directory-owned record has no ObjectStore RAW or captured version.
+        // Read only its selected sidecar and expose a hash only while current.
+        const auto containerRoot=detail::nativePath(m_drive.rootPath());
+        const auto indexPath=containerRoot/".iisacc-file-provider"/"metadata-paths.sqlite3";
+        std::error_code statusError;
+        const auto indexStatus=std::filesystem::symlink_status(indexPath,statusError);
+        if (statusError && statusError!=std::errc::no_such_file_or_directory) throw std::runtime_error(statusError.message());
+        if (std::filesystem::exists(indexStatus) || std::filesystem::is_symlink(indexStatus)) {
+            DirectoryMetadataIndex index(containerRoot,DirectoryMetadataIndex::Access::ReadOnly);
+            const auto native=detail::nativePath(filePath(section,relative));
+            const auto addressBytes=native.lexically_relative(containerRoot).generic_u8string();
+            const std::string address(reinterpret_cast<const char *>(addressBytes.data()),addressBytes.size());
+            if (index.contains(address)) {
+                std::optional<std::string> document;
+                try { document=index.read(address); }
+                catch (const std::exception &e) {
+                    if (error) *error=QString::fromUtf8(e.what());
+                    return {{"status","pending"},{"resourceStatus","stale"}};
+                }
+                if (!document) throw std::runtime_error("The directory metadata is unavailable.");
+                const auto metadata=QJsonDocument::fromJson(QByteArray::fromStdString(*document)).object();
+                if (metadata.value("nativeIdentity").toString().isEmpty())
+                    throw std::runtime_error("The directory metadata owner is not verified.");
+                auto privateDocument=FileRepository::classificationDirectory(containerRoot,utf8(storeSectionKey(section)))/
+                    native.lexically_relative(detail::nativePath(m_drive.sectionPath(section)));
+                privateDocument += ".iisacc.json";
+                statusError.clear();const auto privateStatus=std::filesystem::symlink_status(privateDocument,statusError);
+                if ((statusError && statusError!=std::errc::no_such_file_or_directory) ||
+                    std::filesystem::exists(privateStatus) || std::filesystem::is_symlink(privateStatus))
+                    throw std::runtime_error("Multiple classification owners require reconciliation.");
+                const auto package=FileRepository::packagePath(containerRoot);
+                if (std::filesystem::exists(package/"objects.sqlite3")) {
+                    const auto legacy=fileRepository({},FileRepository::Access::ReadOnly);
+                    if (legacy->lookup(logical)) throw std::runtime_error("Multiple file owners require reconciliation.");
+                }
+                const auto state=index.inspectAsset(address);
+                const auto hash=index.currentHash(address);
+                const auto checked=index.inspectAsset(address);
+                if (state.identity!=checked.identity || state.contentVersion!=checked.contentVersion)
+                    throw std::runtime_error("The file changed during metadata inspection.");
+                const auto hashStatus=hash?QStringLiteral("current"):
+                    metadata.contains("contentDigest")?QStringLiteral("stale"):QStringLiteral("pending");
+                QJsonObject hashes;if (hash)hashes.insert("sha256",qtext(*hash));
+                const auto key=metadata.value("fileKey").toString();
+                if (key.isEmpty())throw std::runtime_error("The directory metadata identity is unavailable.");
+                if (error)error->clear();
+                return {{"status","ready"},{"provider","iiFileProvider"},{"catalogKey",key},
+                    {"path",qtext(logical)},{"size",number(state.size)},{"resourceStatus","directory-metadata-only"},
+                    {"hashStatus",hashStatus},{"metadata",metadata.value("metadata").toObject()},
+                    {"collections",metadata.value("collections").toArray()},
+                    {"resource",QJsonObject{{"id",key},{"containerId",repositoryId},{"location",qtext(logical)},
+                        {"contentRevisionStatus",hash?"current-hash":"unavailable"},{"hashes",hashes}}}};
+            }
+        }
         const auto catalogTracking = [&]() -> QJsonObject {
-            if (section != StoreSection::Models) return {{"status", "pending"}};
             const auto root = detail::nativePath(m_drive.sectionPath(section));
             if (!std::filesystem::exists(root / ".iisacc-file-provider/catalog.sqlite3")) return {{"status", "pending"}};
             FileCatalog catalog(root, FileCatalog::Access::ReadOnly);
@@ -199,7 +373,7 @@ QJsonObject SharedStorage::fileTracking(StoreSection section, const QString &rel
                 {"resource", QJsonObject{{"id", qtext(file->key)}, {"containerId", repositoryId},
                     {"location", qtext(logical)}, {"contentRevisionStatus", "uncommitted"}}}};
         };
-        if (!std::filesystem::exists(FileRepository::packagePath(detail::nativePath(m_drive.rootPath()), utf8(repositoryId)))) return catalogTracking();
+        if (!std::filesystem::exists(FileRepository::packagePath(detail::nativePath(m_drive.rootPath())))) return catalogTracking();
         auto repository = fileRepository({}, FileRepository::Access::ReadOnly);
         const auto current = repository->lookup(logical);
         if (!current) return catalogTracking();
@@ -241,16 +415,15 @@ QJsonObject SharedStorage::fileTracking(StoreSection section, const QString &rel
 QJsonObject SharedStorage::searchFiles(const QJsonObject &request, QString *error) const {
     try {
         if (!m_drive.isReady()) throw std::runtime_error("The Society drive is not ready.");
-        const auto repositoryId = m_drive.storageKind() == SocietyDrive::StorageKind::LogicalDisk ? m_drive.storageIdentifier() : m_drive.identifier();
         std::unique_ptr<FileRepository> repository;
-        if (std::filesystem::exists(FileRepository::packagePath(detail::nativePath(m_drive.rootPath()), utf8(repositoryId))))
+        if (std::filesystem::exists(FileRepository::packagePath(detail::nativePath(m_drive.rootPath()))))
             repository = fileRepository({}, FileRepository::Access::ReadOnly);
         const auto limit = unsignedValue(request.value("limit"), 256);
         if (!limit || limit > 1024) throw std::runtime_error("Search limit must be 1 to 1024.");
         const auto cursor = request.value("cursor").toObject(); QJsonArray files; QJsonObject next;
         const bool byAttribute = request.contains("resourceAttribute");
         const bool semantic = byAttribute || request.contains("classKey") || request.contains("conditions") || request.contains("directory");
-        if (!repository && (semantic || request.value("section").toString("files") != "models"))
+        if (!repository && semantic)
             return {{"files", QJsonArray{}}, {"pending", true}};
         if (semantic) {
             if (byAttribute && (!request.value("resourceAttribute").isObject() || request.contains("classKey") ||
@@ -290,6 +463,10 @@ QJsonObject SharedStorage::searchFiles(const QJsonObject &request, QString *erro
             if (page.next) next = cursorJson(*page.next);
         } else {
             const auto section = utf8(request.value("section").toString("files"));
+            std::optional<StoreSection> selectedSection;
+            for (const auto candidate : m_drive.sections())
+                if (utf8(storeSectionKey(candidate)) == section) { selectedSection = candidate; break; }
+            if (!selectedSection) throw std::runtime_error("Unknown search section.");
             FileFilter filter; filter.text = utf8(request.value("text").toString()); filter.pathPrefix = utf8(request.value("pathPrefix").toString());
             filter.allKeywords = strings(request.value("keywords")); filter.collections = strings(request.value("collections"));
             if (request.contains("minimumRating")) { const auto rating = unsignedValue(request.value("minimumRating")); if (rating > 5) throw std::runtime_error("Rating must be 0 to 5."); filter.minimumRating = unsigned(rating); }
@@ -299,30 +476,124 @@ QJsonObject SharedStorage::searchFiles(const QJsonObject &request, QString *erro
                 if (it == colors.end()) throw std::runtime_error("Unknown file color."); filter.colors = {static_cast<ColorLabel>(it - colors.begin())};
             }
             const auto fields = request.value("fields").toObject(); for (auto it = fields.begin(); it != fields.end(); ++it) filter.fields.emplace(utf8(it.key()), stringValue(it.value()));
+            const auto containerRoot=detail::nativePath(m_drive.rootPath());
+            const auto indexPath=containerRoot/".iisacc-file-provider"/"metadata-paths.sqlite3";
+            std::error_code indexError; const auto indexStatus=std::filesystem::symlink_status(indexPath,indexError);
+            if (indexError && indexError!=std::errc::no_such_file_or_directory) throw std::runtime_error(indexError.message());
+            const bool hasDirectoryIndex=std::filesystem::exists(indexStatus) || std::filesystem::is_symlink(indexStatus);
+            auto fingerprintRequest=request; fingerprintRequest.remove("cursor");
+            const auto fingerprint=QString::fromLatin1(QCryptographicHash::hash(
+                QJsonDocument(fingerprintRequest).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+            const bool composite=cursor.value("kind").toString()=="directory-metadata-v1";
+            if (composite && (!hasDirectoryIndex || cursor.value("fingerprint").toString()!=fingerprint))
+                throw std::runtime_error("Search cursor belongs to another filter or missing index.");
+            if (cursor.contains("kind") && !composite) throw std::runtime_error("Unknown search cursor.");
+            const auto phase=composite?cursor.value("phase").toString():QStringLiteral("legacy");
+            if (phase!="legacy" && phase!="directory") throw std::runtime_error("Invalid search cursor phase.");
+            const auto legacyCursor=composite?cursor.value("legacy").toObject():cursor;
             std::optional<FileCursor> from;
-            if (!cursor.isEmpty()) from = FileCursor{stringValue(cursor.value("catalog")), unsignedValue(cursor.value("revision")),
-                std::int64_t(unsignedValue(cursor.value("afterIndex"))), stringValue(cursor.value("filter"))};
+            if (!legacyCursor.isEmpty()) from = FileCursor{stringValue(legacyCursor.value("catalog")), unsignedValue(legacyCursor.value("revision")),
+                std::int64_t(unsignedValue(legacyCursor.value("afterIndex"))), stringValue(legacyCursor.value("filter"))};
             FilePage page;
-            if (repository) page = repository->search(section, filter, from, limit);
-            else {
-                const auto root = detail::nativePath(m_drive.sectionPath(StoreSection::Models));
-                if (!std::filesystem::exists(root / ".iisacc-file-provider/catalog.sqlite3")) return {{"files", QJsonArray{}}, {"pending", true}};
-                FileCatalog catalog(root, FileCatalog::Access::ReadOnly);
-                page = catalog.search(filter, from, limit);
+            const auto sectionRoot=detail::nativePath(m_drive.sectionPath(*selectedSection));
+            const auto catalogPath=sectionRoot/".iisacc-file-provider/catalog.sqlite3";
+            std::error_code catalogError; const auto catalogStatus=std::filesystem::symlink_status(catalogPath,catalogError);
+            if (catalogError && catalogError!=std::errc::no_such_file_or_directory) throw std::runtime_error(catalogError.message());
+            const bool hasCatalog=std::filesystem::exists(catalogStatus) || std::filesystem::is_symlink(catalogStatus);
+            if (phase=="legacy") {
+                if (repository) page = repository->search(section, filter, from, limit);
+                else if (hasCatalog) {
+                    FileCatalog catalog(sectionRoot, FileCatalog::Access::ReadOnly);
+                    page = catalog.search(filter, from, limit);
+                    std::erase_if(page.files, [&](const auto &entry) {
+                        try { return !catalog.matchesIdentity(entry.key, entry.path); }
+                        catch (...) { return true; }
+                    });
+                } else if (!hasDirectoryIndex) return {{"files", QJsonArray{}}, {"pending", true}};
             }
             for (const auto &entry : page.files) {
+                const auto native = filePath(*selectedSection, qtext(entry.path));
+                if (native.isEmpty() || !QFileInfo(native).isFile()) continue;
                 const auto current = repository ? repository->lookup(section + '/' + entry.path) : std::nullopt;
+                bool recordedIsCurrent = false;
                 if (current) {
+                    try { recordedIsCurrent = ObjectSource::inspect(detail::nativePath(native)).stamp == current->sourceStamp; }
+                    catch (...) { continue; }
+                }
+                if (current && recordedIsCurrent) {
                     auto value = row(*current); value.insert("title", qtext(entry.title)); value.insert("rating", int(entry.rating)); files.append(value);
-                } else if (section == "models") {
-                    const auto native = filePath(StoreSection::Models, qtext(entry.path));
-                    if (native.isEmpty() || !QFileInfo(native).isFile()) continue;
-                    files.append(QJsonObject{{"catalogKey", qtext(entry.key)}, {"resourceId", qtext(entry.key)},
+                } else {
+                    bool sameRecordedResource = false;
+                    if (current) {
+                        try {
+                            const auto matches = repository->ontology().queryFiles({FileRepository::fileClass, true,
+                                {{"society:catalogKey", OntologyValue::text(entry.key)}}}, {}, 2);
+                            sameRecordedResource = matches.files.size() == 1 && matches.files.front().key == current->key;
+                        } catch (...) { /* Do not assign an unverified recorded identity. */ }
+                    }
+                    QJsonObject value{{"catalogKey", qtext(entry.key)}, {"resourceId", qtext(sameRecordedResource ? current->key : entry.key)},
                         {"path", qtext(section + '/' + entry.path)}, {"size", number(entry.size)},
-                        {"title", qtext(entry.title)}, {"rating", int(entry.rating)}, {"resourceStatus", "working-copy-only"}});
+                        {"title", qtext(entry.title)}, {"rating", int(entry.rating)}, {"resourceStatus", "working-copy-only"}};
+                    if (sameRecordedResource) {
+                        value.insert("objectKey", qtext(current->key));
+                        value.insert("recordedRevisionStatus", "stale");
+                    }
+                    files.append(value);
                 }
             }
-            if (page.next) next = cursorJson(*page.next);
+            if (page.next) {
+                next=hasDirectoryIndex?QJsonObject{{"kind","directory-metadata-v1"},{"fingerprint",fingerprint},
+                    {"phase","legacy"},{"legacy",cursorJson(*page.next)}}:cursorJson(*page.next);
+            } else if (hasDirectoryIndex) {
+                // A search cursor is intentionally not a snapshot: callers
+                // restart if the index changes during pagination.
+                std::string after=composite && phase=="directory"?stringValue(cursor.value("after")):std::string{};
+                DirectoryMetadataIndex index(containerRoot,DirectoryMetadataIndex::Access::ReadOnly);
+                std::unique_ptr<FileCatalog> catalog;
+                if (hasCatalog) catalog=std::make_unique<FileCatalog>(sectionRoot,FileCatalog::Access::ReadOnly,
+                    FileRepository::classificationDirectory(containerRoot,section));
+                const auto sectionBytes=sectionRoot.lexically_relative(containerRoot).generic_u8string();
+                const std::string sectionAddress(reinterpret_cast<const char *>(sectionBytes.data()),sectionBytes.size());
+                const auto prefix=sectionAddress+'/';
+                constexpr std::string_view suffix=".iisacc.json";
+                bool more=std::size_t(files.size())>=limit;
+                std::size_t visited=0;
+                while (!more && visited<1024) {
+                    const auto paths=index.pathsPage(after,std::min<std::size_t>(128,1024-visited));
+                    if (paths.paths.empty()) break;
+                    for (std::size_t i=0;i<paths.paths.size();++i) {
+                        const auto &address=paths.paths[i]; after=address; ++visited;
+                        if (address.starts_with(prefix) && address.ends_with(suffix)) {
+                            const auto asset=address.substr(0,address.size()-suffix.size());
+                            const auto relative=asset.substr(prefix.size());
+                            const auto bytes=index.read(asset);
+                            if (!bytes) throw std::runtime_error("Indexed metadata disappeared during search.");
+                            const auto document=QJsonDocument::fromJson(QByteArray::fromStdString(*bytes)).object();
+                            if (document.value("nativeIdentity").toString().isEmpty())
+                                throw std::runtime_error("The directory metadata owner is not verified.");
+                            if (catalog && (catalog->lookupPath(relative) || catalog->lookupIdentity(relative)))
+                                throw std::runtime_error("Multiple catalog owners require reconciliation.");
+                            if (repository && repository->lookup(section+'/'+relative))
+                                throw std::runtime_error("Multiple file owners require reconciliation.");
+                            if (matchesDirectoryMetadata(qtext(relative),document,filter)) {
+                                const auto state=index.inspectAsset(asset);
+                                const auto metadata=document.value("metadata").toObject();
+                                const auto key=document.value("fileKey").toString();
+                                files.append(QJsonObject{{"catalogKey",key},{"resourceId",key},
+                                    {"path",qtext(section+'/'+relative)},{"size",number(state.size)},
+                                    {"title",metadata.value("title").toString()},{"rating",metadata.value("rating").toInt()},
+                                    {"resourceStatus","directory-metadata-only"}});
+                            }
+                        }
+                        if (std::size_t(files.size())>=limit || visited>=1024) {
+                            more=(i+1<paths.paths.size()) || bool(paths.next); break;
+                        }
+                    }
+                    if (more || visited>=1024 || !paths.next) break;
+                }
+                if (more) next={{"kind","directory-metadata-v1"},{"fingerprint",fingerprint},
+                    {"phase","directory"},{"after",qtext(after)}};
+            }
         }
         if (error) error->clear(); return {{"files", files}, {"next", next}, {"provider", "iiFileProvider"}};
     } catch (const std::exception &e) { if (error) *error = QString::fromUtf8(e.what()); return {}; }

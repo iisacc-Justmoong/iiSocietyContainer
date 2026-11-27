@@ -25,6 +25,8 @@ public:
     bool write(const QString &deleted, const QString &original, bool committed, QString *error);
     Lookup find(const QString &deleted) const;
     void forget(const QString &deleted) const;
+    /// Remove an owned recovery record, reporting redirects or removal errors.
+    bool forgetChecked(const QString &deleted) const;
 private:
     QString recordPath(const QString &deleted) const;
     QString lockKey(const QString &deleted) const;

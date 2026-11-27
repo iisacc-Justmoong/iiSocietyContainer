@@ -252,6 +252,21 @@ bool capabilityName(const fs::path& path) {
     return uuid(suffix);
 }
 
+// ObjectSource creates exactly snapshot-<clock ticks>-<counter>. Do not
+// interpret similarly prefixed user or future-version names as our scratch.
+bool snapshotName(const fs::path& path) {
+    const auto name = path.filename().string();
+    constexpr std::string_view prefix = "snapshot-";
+    if (!name.starts_with(prefix)) return false;
+    const auto suffix = std::string_view(name).substr(prefix.size());
+    const auto separator = suffix.find('-');
+    if (separator == std::string_view::npos || separator == 0 || separator + 1 == suffix.size()) return false;
+    const auto digits = [](std::string_view part) {
+        return std::ranges::all_of(part, [](char value) { return value >= '0' && value <= '9'; });
+    };
+    return digits(suffix.substr(0, separator)) && digits(suffix.substr(separator + 1));
+}
+
 #ifndef _WIN32
 // Open every component without following a link. Deletion is relative to this
 // descriptor, so replacing an ancestor with a symlink cannot redirect unlink.
@@ -372,7 +387,7 @@ class Scan final {
     }
     void snapshots(const fs::path& parent) {
         if (!direct(parent, true)) return;
-        const auto snapshot = [](const auto& entry) { return entry.path().filename().string().starts_with("snapshot-") && direct(entry.path(), true); };
+        const auto snapshot = [](const auto& entry) { return snapshotName(entry.path()) && direct(entry.path(), true); };
         const auto candidates = entries(parent, report);
         if (std::none_of(candidates.begin(), candidates.end(), snapshot)) return;
         Lease lease(parent, Lease::Mode::TryExclusive);
@@ -380,9 +395,11 @@ class Scan final {
         if (!current(parent)) return;
         for (const auto& entry : entries(parent, report)) {
             if (!snapshot(entry) || !current(entry.path())) continue;
+            const auto errorsBeforeContents = report.errors.size();
             const auto contents = entries(entry.path(), report);
             // ObjectSource owns only a single payload. Unknown or redirected
             // contents cause the complete directory to be preserved.
+            if (report.errors.size() != errorsBeforeContents) continue;
             if (!std::all_of(contents.begin(), contents.end(), [](const auto& file) { return regular(file) && file.path().filename() == "payload"; })) continue;
             for (const auto& file : contents) {
                 if (!current(entry.path())) return; removeFile(file.path(), report, Removal::Temporary);
@@ -470,12 +487,23 @@ class Scan final {
     }
 public:
     Scan(fs::path path, std::string id, Identity node, Report& result) : root(std::move(path)), expected(std::move(id)), original(node), report(result) {}
+    // Restrict cleanup to the fixed provider-owned staging parents.
+    // Existing legacy packages are preserved for explicit migration.
+    void providerSnapshots() {
+        const auto provider = root / ".society-file-provider";
+        snapshots(provider);
+        snapshots(provider / "store");
+    }
     void run() {
         finderCache(root);
         finderCache(root / "Models");
         files(root, temporaryName);
         for (auto name : sections) section(root / name);
         snapshots(root / ".society-objects/staging");
+        // FileRepository uses the provider root and fixed store as its staging
+        // parents. Each scan acquires the
+        // same per-parent lease held by ObjectSource before touching payloads.
+        providerSnapshots();
         files(root / ".society-sync", capabilityName);
         files(root / ".society-sync/transfers", transferName);
         files(root / ".society-sync/uploads", [](const auto& path) { return uuid(path.filename().string()); });
@@ -555,6 +583,16 @@ StorageMaintenance::Report StorageMaintenance::runOnce(const fs::path& root, std
         const auto node = identity(root);
         if (!node) { report.errors.emplace_back("Cannot identify storage directory."); return report; }
         Scan(root, std::string(identifier), *node, report).run();
+    } catch (const std::exception& error) { report.errors.push_back(error.what()); }
+    return report;
+}
+StorageMaintenance::Report StorageMaintenance::runProviderSnapshotsOnce(const fs::path& root, std::string_view identifier) {
+    Report report;
+    try {
+        if (!validRoot(root, identifier)) { report.errors.emplace_back("Maintenance requires an ordinary direct SocietyDrive directory with the expected schema-1 identity."); return report; }
+        const auto node = identity(root);
+        if (!node) { report.errors.emplace_back("Cannot identify storage directory."); return report; }
+        Scan(root, std::string(identifier), *node, report).providerSnapshots();
     } catch (const std::exception& error) { report.errors.push_back(error.what()); }
     return report;
 }

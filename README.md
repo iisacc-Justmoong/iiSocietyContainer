@@ -136,11 +136,9 @@ const auto outside = container.classifyPath(QStringLiteral("../OtherLibrary"));
 
 Relative paths passed to `classifyPath()` are interpreted based on the root of this space. The judgment results are as follows.
 
-|Result|Meaning|
-| --- | --- |
-| `PathKind::Root` |The specified SocietyContainer directory itself|
-| `PathKind::Entry` |A file or directory that actually exists under the root|
-| `PathKind::Outside` |External paths, non-existent items, invalid input, or invalid containers|
+- Result: `PathKind::Root`; Meaning: The specified SocietyContainer directory itself
+- Result: `PathKind::Entry`; Meaning: A file or directory that actually exists under the root
+- Result: `PathKind::Outside`; Meaning: External paths, non-existent items, invalid input, or invalid containers
 
 `.` is the root and an empty string is invalid input. Symbolic links are judged based on the actual target path. Links pointing from inside to outside are `Outside`, and links pointing from outside to inside items are `Entry`. Paths that go beyond the root with `..` and side directories with only the same prefix like `MyLibrary-backup` are also `Outside`. If the root itself is specified as a link, it is fixed to the initial target directory, and changing the original link to another location does not change the space's root.
 
@@ -154,16 +152,14 @@ Existing `iiSocietyContainer::helloWorld()` continues to return `Hello world!` f
 
 `iiSocietyContainer::StoreSection` enum clearly distinguishes domains. The domain's unique identifier is the enum value, and the string returned by `storeSectionName()` is the display name. The domain list is fixed in the following order.
 
-|identifier|display name|
-| --- | --- |
-| `StoreSection::AssetLibrary` | Asset Library |
-| `StoreSection::Deleted` | Deleted |
-| `StoreSection::Files` | Files |
-| `StoreSection::Forked` | Forked |
-| `StoreSection::GenerationHistory` | Generation History |
-| `StoreSection::Models` | Models |
-| `StoreSection::Published` | Published |
-| `StoreSection::ThinkingSpace` | Thinking Space |
+- identifier: `StoreSection::AssetLibrary`; display name: Asset Library
+- identifier: `StoreSection::Deleted`; display name: Deleted
+- identifier: `StoreSection::Files`; display name: Files
+- identifier: `StoreSection::Forked`; display name: Forked
+- identifier: `StoreSection::GenerationHistory`; display name: Generation History
+- identifier: `StoreSection::Models`; display name: Models
+- identifier: `StoreSection::Published`; display name: Published
+- identifier: `StoreSection::ThinkingSpace`; display name: Thinking Space
 
 ```cpp
 using iiSocietyContainer::StoreSection;

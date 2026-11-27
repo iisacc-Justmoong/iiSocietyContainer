@@ -166,7 +166,13 @@ DeletedOrigins::Lookup DeletedOrigins::find(const QString &deleted) const {
 }
 
 void DeletedOrigins::forget(const QString &deleted) const {
+    (void)forgetChecked(deleted);
+}
+bool DeletedOrigins::forgetChecked(const QString &deleted) const {
     const auto path = recordPath(deleted);
-    if (owns(deleted) && !path.isEmpty() && !QFileInfo(path).isSymLink() && !QFileInfo(path).isJunction()) QFile::remove(path);
+    if (!owns(deleted) || path.isEmpty()) return false;
+    const QFileInfo record(path);
+    if (record.isSymLink() || record.isJunction()) return false;
+    return !record.exists() || (record.isFile() && QFile::remove(path));
 }
 }

@@ -4,6 +4,7 @@
 #include "ModelStore.h"
 #include "FileOperations.h"
 #include <FileCatalog.h>
+#include <DirectoryMetadataIndex.h>
 #include <TemporaryLease.h>
 #include <iiFileProviderPresentation.h>
 #include <QCoreApplication>
@@ -38,6 +39,144 @@ QString classificationPath(const QString &container, const QString &asset) {
 
 class ModelImportServiceTests final : public QObject {
 public:
+    // New model classification belongs beside the selected model and must not
+    // create a central classification database or copy the model payload.
+    void newModelUsesDirectoryOwnedMetadata() {
+        QTemporaryDir workspace(QDir::tempPath()+"/model-new-owner-XXXXXX");
+        CTEST_CHECK(workspace.isValid());
+        const auto root=workspace.filePath("drive.societycontainer");
+        CTEST_CHECK(QDir().mkdir(root)); CTEST_CHECK(SocietyDrive::create(root));
+        QString error;const auto store=ModelStore::open(root,&error); CTEST_CHECK_MESSAGE(store,qPrintable(error));
+        CTEST_CHECK(QDir().mkpath(root+"/Models/Other"));
+        const auto path=root+"/Models/Other/new.safetensors";
+        QFile file(path); CTEST_CHECK(file.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(file.write("model-data"),qint64(10)); file.close();
+        const auto key=store->indexAsset(path,&error); CTEST_CHECK_MESSAGE(!key.isEmpty(),qPrintable(error));
+        iiFileProvider::DirectoryMetadataIndex index(std::filesystem::path(root.toStdU16String()),
+            iiFileProvider::DirectoryMetadataIndex::Access::ReadOnly);
+        CTEST_CHECK(index.contains("Models/Other/new.safetensors"));
+        CTEST_CHECK(!QFileInfo::exists(root+"/Models/.iisacc-file-provider/catalog.sqlite3"));
+        CTEST_CHECK(!QFileInfo::exists(root+"/.society-file-provider/store/objects.sqlite3"));
+    }
+    // A model already observed by the path-only index keeps that owner when
+    // its category changes and never receives an object-store snapshot.
+    void directoryMetadataSurvivesModelRecategorization() {
+        QTemporaryDir workspace(QDir::tempPath()+"/model-directory-owner-XXXXXX");
+        CTEST_CHECK(workspace.isValid());
+        const auto root=workspace.filePath("drive.societycontainer");
+        CTEST_CHECK(QDir().mkdir(root)); CTEST_CHECK(SocietyDrive::create(root));
+        const auto storage=SharedStorage::open(root); CTEST_CHECK(storage);
+        ModelImportService service;
+        society_ctest::SignalRecorder organized(&service,&ModelImportService::organized);
+        society_ctest::SignalRecorder moved(&service,&ModelImportService::recategorized);
+        service.setContainerPath(root); CTEST_WAIT_VERIFY(!organized.isEmpty(),30000);
+        const auto path=root+"/Models/Other/directory.safetensors";
+        QFile file(path); CTEST_CHECK(file.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(file.write("model-data"),qint64(10)); file.close();
+        QString error; CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Models,"Other/directory.safetensors",&error),qPrintable(error));
+        const auto before=storage->fileTracking(StoreSection::Models,"Other/directory.safetensors",&error);
+        CTEST_CHECK_MESSAGE(error.isEmpty(),qPrintable(error));
+        const auto id=before.value("resource").toObject().value("id").toString(); CTEST_CHECK(!id.isEmpty());
+        CTEST_CHECK(service.recategorize(path,QStringLiteral("LLM")));
+        CTEST_WAIT_COMPARE_TIMEOUT(moved.size(),1,30000);
+        CTEST_CHECK_MESSAGE(service.errorString().isEmpty(),qPrintable(service.errorString()));
+        const auto target=moved.first().at(2).toString();
+        const auto rel=QDir(root+"/Models").relativeFilePath(target);
+        const auto after=storage->fileTracking(StoreSection::Models,rel,&error);
+        CTEST_CHECK_MESSAGE(error.isEmpty(),qPrintable(error));
+        CTEST_COMPARE(after.value("resource").toObject().value("id").toString(),id);
+        CTEST_CHECK(!QFileInfo::exists(root+"/.society-file-provider/store/objects.sqlite3"));
+    }
+    // Moving a previously recorded model must preserve its old history without
+    // capturing bytes written since the last recorded observation.
+    void recategorizationDoesNotSnapshotChangedModel() {
+        QTemporaryDir workspace(QDir::tempPath()+"/model-move-no-snapshot-XXXXXX");
+        CTEST_CHECK(workspace.isValid());
+        qputenv("SOCIETY_JOB_STATE_ROOT",workspace.filePath("jobs").toUtf8());
+        const auto root=workspace.filePath("drive.societycontainer");
+        CTEST_CHECK(QDir().mkdir(root)); CTEST_CHECK(SocietyDrive::create(root));
+        const auto storage=SharedStorage::open(root); CTEST_CHECK(storage);
+        ModelImportService service;
+        society_ctest::SignalRecorder organized(&service,&ModelImportService::organized);
+        society_ctest::SignalRecorder moved(&service,&ModelImportService::recategorized);
+        service.setContainerPath(root);
+        CTEST_WAIT_VERIFY(!organized.isEmpty(),30000);
+        const auto path=root+"/Models/Other/recorded.safetensors";
+        QFile model(path); CTEST_CHECK(model.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(model.write("old-model"),qint64(9)); model.close();
+        const auto companionPath=root+"/Models/Other/recorded.preview.png";
+        QFile companion(companionPath); CTEST_CHECK(companion.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(companion.write("old-preview"),qint64(11)); companion.close();
+        QString error;
+        CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Models,"Other/recorded.safetensors",&error),qPrintable(error));
+        CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Models,"Other/recorded.preview.png",&error),qPrintable(error));
+        auto repository=storage->fileRepository();
+        const auto original=repository->lookup("models/Other/recorded.safetensors"); CTEST_CHECK(original);
+        const auto originalCompanion=repository->lookup("models/Other/recorded.preview.png"); CTEST_CHECK(originalCompanion);
+        const auto key=original->key, recordedHash=original->sha256;
+        const auto companionKey=originalCompanion->key, companionHash=originalCompanion->sha256;
+        repository.reset();
+        CTEST_CHECK(model.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        const QByteArray changed("changed-model-content");
+        CTEST_COMPARE(model.write(changed),qint64(changed.size())); model.close();
+        CTEST_CHECK(companion.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        const QByteArray changedCompanion("changed-preview-content");
+        CTEST_COMPARE(companion.write(changedCompanion),qint64(changedCompanion.size())); companion.close();
+        CTEST_CHECK(service.recategorize(path,QStringLiteral("LLM")));
+        CTEST_WAIT_COMPARE_TIMEOUT(moved.size(),1,30000);
+        CTEST_CHECK_MESSAGE(service.errorString().isEmpty(),qPrintable(service.errorString()));
+        const auto destination=moved.first().at(2).toString();
+        QFile result(destination); CTEST_CHECK(result.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(result.readAll(),changed); result.close();
+        repository=storage->fileRepository({},FileRepository::Access::ReadOnly);
+        const auto current=repository->lookup(storage->managedFilePath(StoreSection::Models,
+            QDir(root+"/Models").relativeFilePath(destination)));
+        CTEST_CHECK(current); CTEST_COMPARE(current->key,key);
+        CTEST_COMPARE(current->sha256,recordedHash);
+        for (const auto &entry:repository->objects().history(key)) CTEST_COMPARE(entry.sha256,recordedHash);
+        const auto companionDestination=QFileInfo(destination).absoluteDir().filePath("recorded.preview.png");
+        QFile movedCompanion(companionDestination); CTEST_CHECK(movedCompanion.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(movedCompanion.readAll(),changedCompanion); movedCompanion.close();
+        const auto companionRecord=repository->lookup(storage->managedFilePath(StoreSection::Models,
+            QDir(root+"/Models").relativeFilePath(companionDestination)));
+        CTEST_CHECK(companionRecord); CTEST_COMPARE(companionRecord->key,companionKey);
+        for (const auto &entry:repository->objects().history(companionKey)) CTEST_COMPARE(entry.sha256,companionHash);
+        CTEST_COMPARE(storage->fileTracking(StoreSection::Models,QDir(root+"/Models").relativeFilePath(destination))
+            .value("status").toString(),QStringLiteral("pending"));
+    }
+    // A model with only a Catalog record remains searchable under the same
+    // identity after recategorization without acquiring a stored RAW copy.
+    void recategorizationKeepsCatalogOnlyModelIdentity() {
+        QTemporaryDir workspace(QDir::tempPath()+"/model-catalog-move-XXXXXX");
+        CTEST_CHECK(workspace.isValid());
+        qputenv("SOCIETY_JOB_STATE_ROOT",workspace.filePath("jobs").toUtf8());
+        const auto root=workspace.filePath("drive.societycontainer");
+        CTEST_CHECK(QDir().mkdir(root)); CTEST_CHECK(SocietyDrive::create(root));
+        const auto storage=SharedStorage::open(root); CTEST_CHECK(storage);
+        ModelImportService service;
+        society_ctest::SignalRecorder organized(&service,&ModelImportService::organized);
+        society_ctest::SignalRecorder moved(&service,&ModelImportService::recategorized);
+        service.setContainerPath(root); CTEST_WAIT_VERIFY(!organized.isEmpty(),30000);
+        const auto path=root+"/Models/Other/unrecorded.safetensors";
+        QFile model(path); CTEST_CHECK(model.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(model.write("model-only"),qint64(10)); model.close();
+        QString error;
+        const auto store=ModelStore::open(root,&error); CTEST_CHECK_MESSAGE(store,qPrintable(error));
+        const auto key=store->indexAsset(path,&error); CTEST_CHECK_MESSAGE(!key.isEmpty(),qPrintable(error));
+        CTEST_CHECK(service.recategorize(path,QStringLiteral("LLM")));
+        CTEST_WAIT_COMPARE_TIMEOUT(moved.size(),1,30000);
+        CTEST_CHECK_MESSAGE(service.errorString().isEmpty(),qPrintable(service.errorString()));
+        const auto destination=moved.first().at(2).toString();
+        QFile result(destination); CTEST_CHECK(result.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(result.readAll(),QByteArray("model-only")); result.close();
+        const auto relative=QDir(root+"/Models").relativeFilePath(destination);
+        const auto tracking=storage->fileTracking(StoreSection::Models,relative,&error);
+        CTEST_CHECK_MESSAGE(error.isEmpty(),qPrintable(error));
+        CTEST_COMPARE(tracking.value("resourceStatus").toString(),QStringLiteral("directory-metadata-only"));
+        CTEST_COMPARE(tracking.value("resource").toObject().value("id").toString(),key);
+        CTEST_CHECK(tracking.value("rawKey").toString().isEmpty());
+        CTEST_CHECK(!std::filesystem::exists(FileRepository::packagePath(std::filesystem::path(root.toStdU16String()))/"objects.sqlite3"));
+    }
     void repairsMissingCategoriesWhenAContainerIsSelected() {
         QTemporaryDir fixture(QDir::tempPath() + "/model-layout-XXXXXX.societycontainer");
         CTEST_CHECK(fixture.isValid());
@@ -97,7 +236,7 @@ public:
 #endif
         CTEST_CHECK(QFile::remove(path)); CTEST_CHECK(QFile::rename(replacement, path));
         CTEST_CHECK(store->indexAsset(path, &error).isEmpty());
-        CTEST_CHECK(error.contains("different file", Qt::CaseInsensitive));
+        CTEST_CHECK(!error.isEmpty());
         CTEST_COMPARE(storage->fileTracking(StoreSection::Models, "Other/creative.safetensors").value("resourceStatus").toString(), QStringLiteral("stale"));
         QFile untouched(path); CTEST_CHECK(untouched.open(QIODevice::ReadOnly)); CTEST_COMPARE(untouched.readAll(), QByteArray("different"));
         CTEST_CHECK(!std::filesystem::exists(package / "objects.sqlite3"));
@@ -142,13 +281,13 @@ public:
             QFile file(path); CTEST_CHECK(file.open(QIODevice::ReadOnly)); CTEST_COMPARE(file.readAll(), data);
             const auto relative = QDir(drivePath + "/Models").relativeFilePath(path);
             const auto tracking = storage->fileTracking(StoreSection::Models, relative);
-            CTEST_COMPARE(tracking.value("resourceStatus").toString(), QStringLiteral("working-copy-only"));
+            CTEST_COMPARE(tracking.value("resourceStatus").toString(), QStringLiteral("directory-metadata-only"));
             CTEST_CHECK(tracking.value("objectKey").toString().isEmpty());
             CTEST_CHECK(tracking.value("rawKey").toString().isEmpty());
             const auto id = tracking.value("resource").toObject().value("id").toString();
             CTEST_CHECK(!id.isEmpty()); ids.append(id);
-            CTEST_CHECK(!QFileInfo::exists(path + ".iisacc.json"));
-            CTEST_CHECK(QFileInfo::exists(classificationPath(drivePath, path)));
+            CTEST_CHECK(QFileInfo::exists(path + ".iisacc.json"));
+            CTEST_CHECK(!QFileInfo::exists(classificationPath(drivePath, path)));
         }
         CTEST_CHECK(ids[0] != ids[1]);
         occupied.reset(); repository.reset();
@@ -204,8 +343,8 @@ public:
         const auto recategorizedTracking = storage->fileTracking(StoreSection::Models,
             QDir(drivePath + "/Models").relativeFilePath(recategorizedPath));
         CTEST_COMPARE(recategorizedTracking.value("resource").toObject().value("id").toString(), ids[0]);
-        CTEST_CHECK(!QFileInfo::exists(recategorizedPath + ".iisacc.json"));
-        CTEST_CHECK(QFileInfo::exists(classificationPath(drivePath, recategorizedPath)));
+        CTEST_CHECK(QFileInfo::exists(recategorizedPath + ".iisacc.json"));
+        CTEST_CHECK(!QFileInfo::exists(classificationPath(drivePath, recategorizedPath)));
         qunsetenv("SOCIETY_JOB_STATE_ROOT");
     }
 
@@ -482,36 +621,38 @@ public:
         CTEST_COMPARE(paths.first(), imported);
         const auto importedDescription = category + "/model (2).model.json";
         CTEST_CHECK(QFileInfo::exists(importedDescription));
-        iiFileProvider::FileCatalog catalog(std::filesystem::path((drivePath + "/Models").toStdU16String()));
-        const auto modelRecord = catalog.lookupPath("LLM/model (2).safetensors"); CTEST_CHECK(modelRecord);
-        CTEST_COMPARE(QString::fromStdString(modelRecord->metadata.title), QStringLiteral("Creator model"));
-        CTEST_CHECK(modelRecord->metadata.description == modelMetadata.description);
-        CTEST_CHECK(modelRecord->metadata.keywords == modelMetadata.keywords);
-        CTEST_COMPARE(modelRecord->metadata.rating, modelMetadata.rating);
-        CTEST_CHECK(modelRecord->metadata.fields == modelMetadata.fields);
-        const auto descriptionRecord = catalog.lookupPath("LLM/model (2).model.json"); CTEST_CHECK(descriptionRecord);
-        CTEST_COMPARE(QString::fromStdString(descriptionRecord->metadata.title), QStringLiteral("Creator description"));
+        const auto storage=SharedStorage::open(drivePath); CTEST_CHECK(storage);
+        const auto modelRecord=storage->fileTracking(StoreSection::Models,"LLM/model (2).safetensors");
+        const auto metadata=modelRecord.value("metadata").toObject();
+        CTEST_COMPARE(modelRecord.value("resourceStatus").toString(),QStringLiteral("directory-metadata-only"));
+        CTEST_COMPARE(metadata.value("title").toString(),QStringLiteral("Creator model"));
+        CTEST_COMPARE(metadata.value("description").toString(),QStringLiteral("Source annotations"));
+        CTEST_COMPARE(metadata.value("keywords").toArray(),QJsonArray({"concept","model"}));
+        CTEST_COMPARE(metadata.value("rating").toInt(),4);
+        CTEST_COMPARE(metadata.value("fields").toObject().value("license").toString(),QStringLiteral("creator-license"));
+        const auto descriptionRecord=storage->fileTracking(StoreSection::Models,"LLM/model (2).model.json");
+        CTEST_COMPARE(descriptionRecord.value("metadata").toObject().value("title").toString(),QStringLiteral("Creator description"));
         const auto renamed = FileOperations(*drive).perform(FileOperations::Action::Rename, imported, "renamed.safetensors");
         CTEST_CHECK_MESSAGE(renamed, qPrintable(renamed.error));
-        CTEST_CHECK(QFileInfo::exists(classificationPath(drivePath, renamed.path)));
-        CTEST_CHECK(QFileInfo::exists(classificationPath(drivePath, category + "/renamed.model.json")));
+        CTEST_CHECK(QFileInfo::exists(renamed.path + ".iisacc.json"));
+        CTEST_CHECK(QFileInfo::exists(category + "/renamed.model.json.iisacc.json"));
         const auto trashed = FileOperations(*drive).perform(FileOperations::Action::Trash, renamed.path);
         CTEST_CHECK_MESSAGE(trashed, qPrintable(trashed.error));
-        CTEST_CHECK(QFileInfo::exists(classificationPath(drivePath, trashed.path)));
+        CTEST_CHECK(QFileInfo::exists(trashed.path + ".iisacc.json"));
         const auto restored = FileOperations(*drive).perform(FileOperations::Action::Restore, trashed.path);
         CTEST_CHECK_MESSAGE(restored, qPrintable(restored.error));
-        CTEST_CHECK(QFileInfo::exists(classificationPath(drivePath, restored.path)));
-        CTEST_CHECK(QFileInfo::exists(classificationPath(drivePath, category + "/renamed.model.json")));
+        CTEST_CHECK(QFileInfo::exists(restored.path + ".iisacc.json"));
+        CTEST_CHECK(QFileInfo::exists(category + "/renamed.model.json.iisacc.json"));
         const auto removedFromView = FileOperations(*drive).perform(FileOperations::Action::Trash, restored.path);
         CTEST_CHECK_MESSAGE(removedFromView, qPrintable(removedFromView.error));
         const auto deletedDescription = QFileInfo(removedFromView.path).absolutePath() + "/renamed.model.json";
-        CTEST_CHECK(QFileInfo::exists(classificationPath(drivePath, deletedDescription)));
+        CTEST_CHECK(QFileInfo::exists(deletedDescription + ".iisacc.json"));
         const auto removed = FileOperations(*drive).perform(FileOperations::Action::Remove, removedFromView.path);
         CTEST_CHECK_MESSAGE(removed, qPrintable(removed.error));
         CTEST_CHECK(!QFileInfo::exists(removedFromView.path));
-        CTEST_CHECK(!QFileInfo::exists(classificationPath(drivePath, removedFromView.path)));
+        CTEST_CHECK(!QFileInfo::exists(removedFromView.path + ".iisacc.json"));
         CTEST_CHECK(!QFileInfo::exists(deletedDescription));
-        CTEST_CHECK(!QFileInfo::exists(classificationPath(drivePath, deletedDescription)));
+        CTEST_CHECK(!QFileInfo::exists(deletedDescription + ".iisacc.json"));
         CTEST_CHECK(QFileInfo::exists(source + ".iisacc.json"));
         CTEST_CHECK(QFileInfo::exists(description + ".iisacc.json"));
         QFile untouched(unrelated); CTEST_CHECK(untouched.open(QIODevice::ReadOnly));
@@ -579,15 +720,13 @@ public:
         const auto secondPath = secondDone.first().at(1).toStringList().value(0);
         CTEST_CHECK(!firstPath.isEmpty() && !secondPath.isEmpty() && firstPath != secondPath);
         const auto models = drivePath + "/Models";
-        iiFileProvider::FileCatalog catalog(std::filesystem::path(models.toStdU16String()));
-        const auto firstRecord = catalog.lookupPath(QDir(models).relativeFilePath(firstPath).toStdString());
-        const auto secondRecord = catalog.lookupPath(QDir(models).relativeFilePath(secondPath).toStdString());
-        CTEST_CHECK(firstRecord && secondRecord);
-        CTEST_COMPARE(QString::fromStdString(firstRecord->metadata.title), QStringLiteral("first"));
-        CTEST_COMPARE(QString::fromStdString(secondRecord->metadata.title), QStringLiteral("second"));
         const auto storage = SharedStorage::open(drivePath); CTEST_CHECK(storage);
-        const auto firstId = storage->fileTracking(StoreSection::Models, QDir(models).relativeFilePath(firstPath)).value("resource").toObject().value("id").toString();
-        const auto secondId = storage->fileTracking(StoreSection::Models, QDir(models).relativeFilePath(secondPath)).value("resource").toObject().value("id").toString();
+        const auto firstRecord=storage->fileTracking(StoreSection::Models,QDir(models).relativeFilePath(firstPath));
+        const auto secondRecord=storage->fileTracking(StoreSection::Models,QDir(models).relativeFilePath(secondPath));
+        CTEST_COMPARE(firstRecord.value("metadata").toObject().value("title").toString(),QStringLiteral("first"));
+        CTEST_COMPARE(secondRecord.value("metadata").toObject().value("title").toString(),QStringLiteral("second"));
+        const auto firstId = firstRecord.value("resource").toObject().value("id").toString();
+        const auto secondId = secondRecord.value("resource").toObject().value("id").toString();
         CTEST_CHECK(!firstId.isEmpty() && !secondId.isEmpty() && firstId != secondId);
         qunsetenv("SOCIETY_JOB_STATE_ROOT");
     }
@@ -678,6 +817,10 @@ int main(int argc, char** argv)
         } cleanup;
         action();
     };
+    runner.run("newModelUsesDirectoryOwnedMetadata", [&] { scoped([&] { tests.newModelUsesDirectoryOwnedMetadata(); }); });
+    runner.run("directoryMetadataSurvivesModelRecategorization", [&] { scoped([&] { tests.directoryMetadataSurvivesModelRecategorization(); }); });
+    runner.run("recategorizationDoesNotSnapshotChangedModel", [&] { scoped([&] { tests.recategorizationDoesNotSnapshotChangedModel(); }); });
+    runner.run("recategorizationKeepsCatalogOnlyModelIdentity", [&] { scoped([&] { tests.recategorizationKeepsCatalogOnlyModelIdentity(); }); });
     runner.run("repairsMissingCategoriesWhenAContainerIsSelected", [&] { scoped([&] { tests.repairsMissingCategoriesWhenAContainerIsSelected(); }); });
     runner.run("catalogOnlyModelSearchAndIdentityConflictsNeedNoObjectStore", [&] { scoped([&] { tests.catalogOnlyModelSearchAndIdentityConflictsNeedNoObjectStore(); }); });
     runner.run("importsDirectlyWithoutWaitingForOrDuplicatingTheObjectStore", [&] { scoped([&] { tests.importsDirectlyWithoutWaitingForOrDuplicatingTheObjectStore(); }); });

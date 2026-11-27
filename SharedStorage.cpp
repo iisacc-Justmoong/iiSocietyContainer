@@ -10,6 +10,7 @@
 #include <File.h>
 #include <StagedFile.h>
 #include <FileCatalog.h>
+#include <DirectoryMetadataIndex.h>
 #include <iiFileProviderPresentation.h>
 #include "src/FileTreePaths.h"
 
@@ -73,7 +74,7 @@ bool inventory(const QString &path, const QString &base, QCryptographicHash &has
     hash.addData(file.read(65536));
     return file.error() == iiFileProvider::FileDevice::NoError;
 }
-std::optional<StoredModel> inspect(const QString &path, const QString &base, const QString &previousId = {})
+std::optional<StoredModel> inspectModel(const QString &path, const QString &base, const QString &previousId = {})
 {
     const QFileInfo info(path);
     const bool package = info.isDir() && QFileInfo::exists(iiFileProvider::Directory(path).filePath("model_index.json"));
@@ -164,6 +165,15 @@ std::optional<SharedStorage> SharedStorage::open(const QString &path, QString *e
 }
 std::optional<SharedStorage> SharedStorage::open(const QString &path, QString *error, bool allowIncompleteReplica)
 {
+    return openImpl(path, error, allowIncompleteReplica, false);
+}
+std::optional<SharedStorage> SharedStorage::inspect(const QString &path, QString *error)
+{
+    if (path.isEmpty()) { fail(error, QStringLiteral("An explicit Society drive path is required for observation.")); return {}; }
+    return openImpl(path, error, false, true);
+}
+std::optional<SharedStorage> SharedStorage::openImpl(const QString &path, QString *error, bool allowIncompleteReplica, bool observeOnly)
+{
     if (error) error->clear();
     QString selected = path;
     QString expectedId;
@@ -237,7 +247,7 @@ std::optional<SharedStorage> SharedStorage::open(const QString &path, QString *e
         return {};
     }
 #endif
-    const auto drive = SocietyDrive::open(selected, error);
+    const auto drive = observeOnly ? SocietyDrive::inspect(selected, error) : SocietyDrive::open(selected, error);
     if (!drive)
         return {};
     if (!expectedId.isEmpty() && drive->identifier() != expectedId) {
@@ -280,22 +290,58 @@ QJsonObject SharedStorage::fileInformation(StoreSection section, const QString &
     result.insert("embedded", record.value->embedded);
     QJsonObject classification{{"status", "absent"}};
     try {
-        const auto privateRoot = FileRepository::classificationDirectory(detail::nativePath(m_drive.rootPath()),
+        const auto containerRoot=detail::nativePath(m_drive.rootPath());
+        const auto privateRoot = FileRepository::classificationDirectory(containerRoot,
                                                                           storeSectionKey(section).toStdString());
         auto privateDocument = privateRoot / detail::nativePath(relativePath);
         privateDocument += ".iisacc.json";
-        auto document = iiFileProvider::FileCatalog::classificationDocumentAt(native, privateDocument);
-        if (document.empty()) document = iiFileProvider::FileCatalog::classificationDocument(native);
-        if (!document.empty()) {
-            const auto parsed = QJsonDocument::fromJson(QByteArray::fromStdString(document)).object();
-            iiFileProvider::FileCatalog catalog(detail::nativePath(m_drive.sectionPath(section)),
-                iiFileProvider::FileCatalog::Access::ReadOnly, privateRoot);
-            const auto registered = catalog.lookupPath(relativePath.toUtf8().toStdString());
-            if (!registered || registered->key != parsed.value("fileKey").toString().toStdString())
-                throw std::runtime_error("Classification ownership is not verified.");
-            (void)catalog.read(registered->key, 0, 1);
-            classification = parsed;
-            classification.insert("status", "ready");
+        const auto indexPath=containerRoot/".iisacc-file-provider"/"metadata-paths.sqlite3";
+        bool directoryOwned=false;
+        std::error_code statusError;
+        const auto indexStatus=std::filesystem::symlink_status(indexPath,statusError);
+        if (statusError && statusError!=std::errc::no_such_file_or_directory) throw std::runtime_error(statusError.message());
+        if (std::filesystem::exists(indexStatus) || std::filesystem::is_symlink(indexStatus)) {
+            iiFileProvider::DirectoryMetadataIndex index(containerRoot,iiFileProvider::DirectoryMetadataIndex::Access::ReadOnly);
+            const auto relative=native.lexically_relative(containerRoot).generic_u8string();
+            const std::string address(reinterpret_cast<const char *>(relative.data()),relative.size());
+            if (index.contains(address)) {
+                const auto document=index.read(address);
+                if (!document) throw std::runtime_error("Indexed classification is unavailable.");
+                const auto parsed=QJsonDocument::fromJson(QByteArray::fromStdString(*document)).object();
+                if (parsed.value("nativeIdentity").toString().isEmpty())
+                    throw std::runtime_error("Directory classification ownership is not verified.");
+                (void)index.inspectAsset(address);
+                statusError.clear();const auto privateStatus=std::filesystem::symlink_status(privateDocument,statusError);
+                if ((statusError && statusError!=std::errc::no_such_file_or_directory) ||
+                    std::filesystem::exists(privateStatus) || std::filesystem::is_symlink(privateStatus))
+                    throw std::runtime_error("Multiple classification owners require reconciliation.");
+                classification=parsed;
+                const auto currentHash=index.currentHash(address);
+                if (currentHash) {
+                    classification.insert("contentDigest",QJsonObject{{"algorithm","sha256"},
+                                                                       {"value",QString::fromStdString(*currentHash)}});
+                    classification.insert("contentDigestStatus","current");
+                } else {
+                    classification.remove("contentDigest");
+                    classification.insert("contentDigestStatus",parsed.contains("contentDigest")?"stale":"pending");
+                }
+                classification.insert("status","ready");directoryOwned=true;
+            }
+        }
+        if (!directoryOwned) {
+            auto document = iiFileProvider::FileCatalog::classificationDocumentAt(native, privateDocument);
+            if (document.empty()) document = iiFileProvider::FileCatalog::classificationDocument(native);
+            if (!document.empty()) {
+                const auto parsed = QJsonDocument::fromJson(QByteArray::fromStdString(document)).object();
+                iiFileProvider::FileCatalog catalog(detail::nativePath(m_drive.sectionPath(section)),
+                    iiFileProvider::FileCatalog::Access::ReadOnly, privateRoot);
+                const auto registered = catalog.lookupPath(relativePath.toUtf8().toStdString());
+                if (!registered || registered->key != parsed.value("fileKey").toString().toStdString())
+                    throw std::runtime_error("Classification ownership is not verified.");
+                (void)catalog.read(registered->key, 0, 1);
+                classification = parsed;
+                classification.insert("status", "ready");
+            }
         }
     } catch (...) { classification = {{"status", "invalid"}}; }
     result.insert("classification", classification);
@@ -440,7 +486,7 @@ QList<StoredModel> SharedStorage::models(QString *error) const
         for (const auto &entry : iiFileProvider::Directory(directory).entryInfoList(iiFileProvider::Directory::AllEntries | iiFileProvider::Directory::NoDotAndDotDot, iiFileProvider::Directory::Name)) {
             if (entry.isSymLink() || entry.fileName().startsWith('.'))
                 continue;
-            if (auto model = inspect(entry.absoluteFilePath(), base))
+            if (auto model = inspectModel(entry.absoluteFilePath(), base))
                 result.append(*model);
             else if (entry.isDir() && !QFileInfo::exists(iiFileProvider::Directory(entry.absoluteFilePath()).filePath("model_index.json")))
                 self(self, entry.absoluteFilePath());
@@ -482,7 +528,7 @@ QString SharedStorage::resolveModel(const QJsonObject &reference, QString *error
     const auto current = store->resolve(id, error);
     if (current.isEmpty()) return {};
     // Classification changes the location, not the bytes or the original reference contract.
-    const auto model = inspect(current, base, id);
+    const auto model = inspectModel(current, base, id);
     if (!model || model->reference(referenceContainer) != reference) {
         fail(error, QStringLiteral("The Society model changed after it was selected. Select it again."));
         return {};

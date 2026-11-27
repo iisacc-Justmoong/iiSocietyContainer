@@ -3,6 +3,7 @@
 #include <ModelStore.h>
 #include <ApplicationStorage.h>
 #include <ModelCache.h>
+#include <FileRepository.h>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QJsonArray>
@@ -17,6 +18,25 @@ int main(int argc, char** argv)
     const auto args = app.arguments();
     iiFileProvider::FileDevice output;
     output.open(stdout, QIODevice::WriteOnly);
+    if (args.size() == 5 && args[1] == "provider-migrate" && args[4] == "--offline") {
+        QString error;
+        const auto drive=SocietyDrive::inspect(args[2],&error);
+        if (!drive || !drive->isReady()) {
+            output.write(QJsonDocument(QJsonObject{{"error",error.isEmpty()?QStringLiteral("The Society drive is unavailable."):error}}).toJson());
+            return 1;
+        }
+        try {
+            const auto root=std::filesystem::path(drive->rootPath().toStdU16String());
+            const auto legacy=root/".society-file-provider"/std::filesystem::path(args[3].toStdU16String());
+            FileRepository::migrateLegacyPackage(root,legacy,drive->storageIdentifier().toStdString());
+            output.write(QJsonDocument(QJsonObject{{"migrated",true},
+                {"path",QString::fromStdU16String(FileRepository::packagePath(root).u16string())}}).toJson());
+            return 0;
+        } catch(const std::exception &failure) {
+            output.write(QJsonDocument(QJsonObject{{"error",QString::fromUtf8(failure.what())}}).toJson());
+            return 1;
+        }
+    }
     if ((args.size() == 5 && (args[1] == "model-cache-primary" || args[1] == "model-cache-catalog")) ||
         (args.size() == 8 && args[1] == "model-cache-select")) {
         QString error;
@@ -93,7 +113,7 @@ int main(int argc, char** argv)
         output.write(QJsonDocument(QJsonObject{{"models", models}, {"error", error}}).toJson()); return error.isEmpty() ? 0 : 1;
     }
     if (args.size() != 3 || (args[1] != "create" && args[1] != "open")) {
-        output.write("Usage: iiSocietyContainerDriveTool catalog | model-types | create <existing-absolute-parent-or-package> | open <existing-storage> | logical <path> <application> | application <shared-group> <application> | adopt-application <shared-group> | models <directory> | organize-models <directory> | repair-model-companions <directory> | model-cache-primary <storage> <app> <catalog> | model-cache-catalog <storage> <app> <catalog> | model-cache-select <storage> <app> <catalog> <resource> <revision> <entry>\n");
+        output.write("Usage: iiSocietyContainerDriveTool catalog | model-types | create <existing-absolute-parent-or-package> | open <existing-storage> | logical <path> <application> | application <shared-group> <application> | adopt-application <shared-group> | models <directory> | organize-models <directory> | repair-model-companions <directory> | provider-migrate <storage> <legacy-directory-name> --offline | model-cache-primary <storage> <app> <catalog> | model-cache-catalog <storage> <app> <catalog> | model-cache-select <storage> <app> <catalog> <resource> <revision> <entry>\n");
         return 2;
     }
     QString error;

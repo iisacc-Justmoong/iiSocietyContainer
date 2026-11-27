@@ -143,3 +143,21 @@ verifies initial cleanup by the actual headless daemon process.
 Maintenance requires a canonical `.societycontainer` directory package. A manifest in an ordinary directory does not grant cleanup authority. Legacy disk images remain rejected; neither the selected source nor an arbitrary ancestor can broaden the managed boundary.
 
 Leased private model jobs use `.society-runtime/tmp/.society-model-merge-<UUID>` or `.society-model-package-<UUID>`. Unleased orphan workspaces are removed on the next scan; active jobs hold a shared parent lease. The standard iiLocalDiffusion merge staging name is `.iild-merge-<eight-character tempfile token>` and is checked exactly. Redirected entries preserve a whole orphan workspace. Managed `.society-runtime/logs/` follows the same latest-log retention rule.
+
+## 파일 제공자 임시 스냅샷과 실제 사용량
+
+현재 Society 저장소는 고정 크기 디스크 이미지가 아니라 일반 디렉터리 패키지이다. 실제 저장 장치 공간은 사용자 파일과 모델, 보존된 객체 이력, 동기화 자료 및 작업 중 임시 파일이 사용하는 만큼 필요하다. 운영체제의 논리 크기, 공유·압축 블록과 실제 할당량은 서로 다를 수 있다. 보존된 객체 이력은 임시 캐시가 아니며 이 유지보수에서 축소하거나 삭제하지 않는다.
+
+스냅샷 정리는 기존 `.society-objects/staging/` 외에 `.society-file-provider/`와
+고정된 `.society-file-provider/store/`를 검사한다. 저장소 경로를 컨테이너
+식별자의 해시로 계산하지 않는다. `snapshot-<숫자>-<숫자>` 형식의 직접
+디렉터리만 대상으로 하며, 비어 있거나 직접 일반 파일 `payload` 하나만 포함해야
+한다. 다른 항목, 링크, 이전 저장소 디렉터리, SQLite 이력과 알 수 없는 이름은
+보존한다. 디렉터리 조회가 실패한 경우에도 해당 스냅샷 전체를 보존한다. 각
+부모의 `TemporaryLease` 독점 잠금을 얻지 못하면 진행 중인 스냅샷을 건너뛴다.
+
+일반 모니터는 위 정책을 정기 실행한다. 전체 유지보수를 실행하지 않고 파일 제공자 스냅샷만 정리하려면 같은 저장소 식별 검증과 잠금을 사용하는 `StorageMaintenance::runProviderSnapshotsOnce()` 또는 `iiSocietyContainerMaintenanceTool --root <절대 경로> --identifier <UUID> --once --provider-snapshots-only`를 사용한다. 이 단독 실행은 다른 캐시·로그·전송물을 정리하지 않는다. 보고된 `bytesRemoved`는 제거한 파일의 논리 크기이며 실제 디스크에서 반환된 공간의 보장은 아니다.
+
+`iiSocietyContainer.maintenance`는 현재 저장소와 이전 위치, 잠금 충돌, 다른 UUID, 알 수 없는 이름과 자식, 심볼릭 링크 및 객체 이력 보존을 확인한다. `iiSocietyContainer.maintenance_cli`는 단독 정리에서 다른 유지보수 대상을 보존하는지 검사한다. 두 검사는 `resources/test-workspaces/`의 격리된 임시 데이터만 사용한다.
+
+Python 소비자는 설치된 `storage_maintenance.StorageMaintenance`의 `cleanup_provider_snapshots(root, identifier)`를 사용할 수 있다. 이 인터페이스는 네이티브 도구를 호출하므로 같은 식별자와 잠금 정책을 적용하며, 실행 실패나 오류 보고서를 `StorageMaintenanceError`로 전달한다. 다른 Python 저장소 구현이나 별도 정리 정책은 만들지 않는다.

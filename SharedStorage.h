@@ -26,6 +26,10 @@ public:
     static std::optional<SharedStorage> open(const QString &path = {}, QString *error = nullptr);
     /// Storage-owner bootstrap only. Consumer operations still require isReady().
     static std::optional<SharedStorage> open(const QString &path, QString *error, bool allowIncompleteReplica);
+    /// Open an explicit existing ready storage for observation without layout
+    /// upgrade or maintenance registration. The returned facade still exposes
+    /// its ordinary mutation APIs; callers must enforce their own permissions.
+    static std::optional<SharedStorage> inspect(const QString &path, QString *error = nullptr);
 
     const SocietyDrive &drive() const;
     QList<StoredModel> models(QString *error = nullptr) const;
@@ -48,13 +52,14 @@ public:
     /// Logical key using the filesystem's actual Unicode spelling. Existing
     /// paths reject redirected ancestors; only a missing final leaf is allowed.
     std::string managedFilePath(StoreSection section, const QString &relativePath) const;
+    /// Observe one selected file's metadata without storing its payload. The
+    /// content hash is computed separately when requested by the caller.
     bool recordFile(StoreSection section, const QString &relativePath, QString *error = nullptr,
         FileRepositoryContext context = {}) const;
     bool recordFile(StoreSection section, const QString &relativePath, QString *error,
         FileRepositoryContext context, std::stop_token stop) const;
-    /// Record a user-requested large result without blocking foreground edits.
-    /// The cooperative capture yields to edits and retries until completed,
-    /// cancelled, or a non-contention failure occurs.
+    /// Observe a user-requested result without capturing or hashing its body.
+    /// Cancellation before metadata publication leaves the native file intact.
     bool recordFileForUserJob(StoreSection section, const QString &relativePath, QString *error,
         FileRepositoryContext context = {}, std::stop_token stop = {}) const;
     bool reconcileFiles(QString *error = nullptr, std::stop_token stop = {}) const;
@@ -81,6 +86,9 @@ public:
     QString ensureRuntimeDirectory(const QString &relativePath = {}, QString *error = nullptr) const;
 
 private:
+    /// Apply the same platform selection checks to ordinary and observational opens.
+    static std::optional<SharedStorage> openImpl(const QString &path, QString *error,
+                                                  bool allowIncompleteReplica, bool observeOnly);
     explicit SharedStorage(SocietyDrive drive);
     SocietyDrive m_drive;
 };

@@ -10,8 +10,8 @@
   },
   "source": {
     "path": "docs/NativeBuild.md",
-    "sha256": "1fc83cb454df4e1bb780d7b9d24101d85063c846c2f25b9ceee1049f788cd0a7",
-    "bytes": 2812,
+    "sha256": "d9bff525b554e013dcb1041e564fd17839edcdfeb5e1491d3885a48d8b64f173",
+    "bytes": 2964,
     "line_count": 47,
     "encoding": "utf-8",
     "language": "ko"
@@ -43,7 +43,7 @@
       "kind": "paragraph",
       "start_line": 3,
       "end_line": 12,
-      "raw": "`MobileStorage`는 Qt 없이 앱별 모바일 `.societycontainer`를 준비하는 정적\nC++23 컴포넌트다. 각 호출자가 자신의 샌드박스 경로를 제공한다. 공용 Society가\n준비된 후에는 충돌을 덮어쓰지 않는 검증된 복사로 내용을 이관하고 원본을 보존한다.\n공용 App Group 탐색은 실제 OS entitlement가 허용한 경로만 반환한다.\n데스크톱 Python API `mobile_storage.MobileStorage`는 같은 네이티브 구현의\n`iiSocietyContainerMobileStorageTool`을 호출한다. `prepare(absolute_app_directory)`는\n컨테이너 경로와 식별자를 반환하고, `migrate(container, destination)`는 복사·기존\n파일·충돌 수를 반환한다. 대상은 미리 유효성을 확인한 Society 컨테이너여야 하며,\n원본은 삭제하지 않는다. 네이티브 오류는 `MobileStorageError`로 전달한다. 모바일 앱은\n이 도구를 실행하지 않고 정적 C++ API를 직접 링크한다.\n"
+      "raw": "`MobileStorage`는 Qt 없이 앱별 모바일 `.societycontainer`를 준비하는 정적\nC++23 컴포넌트다. 각 호출자가 자신의 샌드박스 경로를 제공한다. 공용 Society가\n준비된 후에는 충돌을 덮어쓰지 않는 검증된 복사로 내용을 이관하고 원본을 보존한다.\n공용 App Group 탐색은 실제 OS entitlement가 허용한 경로만 반환한다.\n데스크톱 Python API `mobile_storage.MobileStorage`는 같은 네이티브 구현의\n`iiSocietyContainerMobileStorageTool`을 호출한다. `prepare(absolute_app_directory)`는\n컨테이너 경로와 식별자를 반환하고, `migrate(container, destination)`는 복사·기존\n파일·충돌 수를 반환한다. 대상은 미리 유효성을 확인한 Society 컨테이너여야 하며,\n원본은 삭제하지 않는다. 네이티브 오류는 `MobileStorageError`로 전달한다. 모바일 앱은\n이 도구를 실행하지 않고 정적 C++ API를 직접 링크한다. 소스 트리의 독립 `MobileStorage` CMake 타깃도 `#include <iiSocietyContainer>`와 모바일 API 선택 정의를 소비자에게 제공한다.\n"
     },
     {
       "id": "b000004",

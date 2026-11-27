@@ -30,7 +30,7 @@ Search searchIndex(const QString &root, const QString &text, std::stop_token sto
     const auto storage = SharedStorage::open(root, &result.error); if (!storage) return result;
     // Standalone consumers can search before a daemon has ever indexed the
     // drive. Bootstrap on this I/O worker; subsequent requests use indexes only.
-    if (!std::filesystem::exists(FileRepository::packagePath(std::filesystem::path(root.toStdU16String()), storage->drive().identifier().toStdString()))
+    if (!std::filesystem::exists(FileRepository::packagePath(std::filesystem::path(root.toStdU16String())))
         && !storage->reconcileFiles(&result.error, stop)) return result;
     QJsonObject request; QStringList words, keywords, collections; QJsonArray conditions;
     const auto tokens = text.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);

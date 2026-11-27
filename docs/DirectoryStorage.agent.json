@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/DirectoryStorage.md",
-    "sha256": "82b574ed95d5d2f7b688ef47d80dcbc6d38eca974c237f039065f294951b5e91",
-    "bytes": 23930,
-    "line_count": 127,
+    "sha256": "97e5f547fe03489fdd9a6f2e796588b3f4e5380a04ffcf31c3d773ff1e5ddf6d",
+    "bytes": 25214,
+    "line_count": 133,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -641,6 +641,50 @@
       "start_line": 127,
       "end_line": 127,
       "raw": "`DirectoryStorage.h`는 `iiSocietyContainer::FileTree` 코어 타깃에서 제공한다. Qt 없이 경로 준비를 사용하려는 소비자는 이 타깃만 링크한다. `iiSocietyContainer.directory_storage`는 일반 폴더 생성·재사용, 중첩·충돌·링크·레거시 이미지 거부를 표준 C++로 검사한다.\n"
+    },
+    {
+      "id": "b000086",
+      "kind": "blank",
+      "start_line": 128,
+      "end_line": 128,
+      "raw": "\n"
+    },
+    {
+      "id": "b000087",
+      "kind": "heading",
+      "start_line": 129,
+      "end_line": 129,
+      "raw": "## 열린 드라이브의 확인과 레이아웃 이관\n",
+      "level": 2,
+      "title": "열린 드라이브의 확인과 레이아웃 이관"
+    },
+    {
+      "id": "b000088",
+      "kind": "blank",
+      "start_line": 130,
+      "end_line": 130,
+      "raw": "\n"
+    },
+    {
+      "id": "b000089",
+      "kind": "paragraph",
+      "start_line": 131,
+      "end_line": 131,
+      "raw": "이미 열린 `SocietyDrive`의 `isValid()`, `isReady()`와 이를 사용하는 경로 조회는 현재 매니페스트와 섹션을 읽어 확인할 뿐 레거시 레이아웃을 이관하거나 유지 관리 감시를 새로 등록하지 않는다. 검사 중 이관이 필요한 이전 레이아웃이 나타나면 열려 있던 핸들은 유효하지 않은 상태를 반환한다. 명시적인 `SocietyDrive::open()`은 기존 계약대로 지원되는 레이아웃을 이관하고 유지 관리 감시를 등록할 수 있다. 열린 저장소의 조회와 별개로 이미 실행 중인 유지 관리 작업은 계속될 수 있다.\n"
+    },
+    {
+      "id": "b000090",
+      "kind": "blank",
+      "start_line": 132,
+      "end_line": 132,
+      "raw": "\n"
+    },
+    {
+      "id": "b000091",
+      "kind": "paragraph",
+      "start_line": 133,
+      "end_line": 133,
+      "raw": "`SocietyDrive::inspect(path, error)`와 `SharedStorage::inspect(path, error)`는 명시적인 기존 경로를 관찰용으로 연다. 이 경로는 레거시 이관과 유지 관리 감시 등록을 수행하지 않으며 이관이 필요하거나 컨테이너가 준비되지 않았다면 실패한다. 플랫폼별 저장소 경계와 파일 경로 검증은 일반 열기와 동일하게 적용한다. 반환한 핸들은 일반 쓰기 API도 노출하므로 호출자는 별도로 권한을 통제해야 한다. 이 열기는 전체 파일의 무결성을 증명하지 않는다.\n"
     }
   ],
   "outline": [
@@ -683,6 +727,14 @@
       "title": "레거시 이미지 이전",
       "anchor": "레거시-이미지-이전",
       "start_line": 109
+    },
+    {
+      "block_id": "b000087",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "열린 드라이브의 확인과 레이아웃 이관",
+      "anchor": "열린-드라이브의-확인과-레이아웃-이관",
+      "start_line": 129
     }
   ],
   "indexes": {
@@ -912,7 +964,7 @@
   },
   "provenance": {
     "generator": "workspace-docs",
-    "version": "1.0.0",
+    "version": "1.0.0+manual-append",
     "profile": "lossless-blocks-v1",
     "derived": true
   }

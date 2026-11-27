@@ -1,5 +1,6 @@
 #include "SymbolicLink.h"
 #include <FilesView.h>
+#include <SharedStorage.h>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -77,6 +78,34 @@ public:
         CTEST_CHECK(QDir().mkdir(temporary.filePath("Files/Audios")));
         CTEST_CHECK(SocietyDrive::open(temporary.path()));
         CTEST_CHECK(QFileInfo(temporary.filePath("Files/Audios")).isDir());
+    }
+
+    void validatingAnOpenDriveDoesNotUpgradeItsLayout()
+    {
+        QTemporaryDir temporary(QDir::current().filePath("read-only-drive-XXXXXX.societycontainer"));
+        const auto drive=SocietyDrive::create(temporary.path()); CTEST_CHECK(drive);
+        const auto inspected=SocietyDrive::inspect(temporary.path()); CTEST_CHECK(inspected);
+        const auto storage=SharedStorage::inspect(temporary.path()); CTEST_CHECK(storage);
+        CTEST_COMPARE(inspected->identifier(),drive->identifier());
+        CTEST_CHECK(!SharedStorage::inspect({}));
+        CTEST_CHECK(QDir().mkdir(temporary.filePath("Files/Audios")));
+        QFile manifest(temporary.filePath(".society-drive.json"));
+        CTEST_CHECK(manifest.open(QIODevice::ReadOnly));
+        auto data=QJsonDocument::fromJson(manifest.readAll()).object(); manifest.close();
+        data.remove("filesLayoutVersion");
+        const auto legacy=QJsonDocument(data).toJson();
+        CTEST_CHECK(manifest.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        CTEST_COMPARE(manifest.write(legacy),legacy.size()); manifest.close();
+        CTEST_CHECK(!drive->isValid());
+        CTEST_CHECK(!drive->isReady());
+        CTEST_CHECK(drive->sections().isEmpty());
+        CTEST_CHECK(!SocietyDrive::inspect(temporary.path()));
+        CTEST_CHECK(!SharedStorage::inspect(temporary.path()));
+        CTEST_CHECK(manifest.open(QIODevice::ReadOnly)); CTEST_COMPARE(manifest.readAll(),legacy); manifest.close();
+        CTEST_CHECK(QFileInfo(temporary.filePath("Files/Audios")).isDir());
+        const auto reopened=SocietyDrive::open(temporary.path()); CTEST_CHECK(reopened);
+        CTEST_CHECK(reopened->isValid());
+        CTEST_CHECK(!QFileInfo::exists(temporary.filePath("Files/Audios")));
     }
 
     void legacyReplicasDeferCleanupUntilCompletion()
@@ -208,6 +237,8 @@ int main(int argc, char** argv)
         runner.run("formerDefaultNamesAreOrdinaryUserEntries", [&] { tests.formerDefaultNamesAreOrdinaryUserEntries(); });
     if (!allRows)
         runner.run("legacyUpgradeRemovesOnlyEmptyDefaultsOnce", [&] { tests.legacyUpgradeRemovesOnlyEmptyDefaultsOnce(); });
+    if (!allRows)
+        runner.run("validatingAnOpenDriveDoesNotUpgradeItsLayout", [&] { tests.validatingAnOpenDriveDoesNotUpgradeItsLayout(); });
     if (!allRows)
         runner.run("legacyReplicasDeferCleanupUntilCompletion", [&] { tests.legacyReplicasDeferCleanupUntilCompletion(); });
     if (!allRows)

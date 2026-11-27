@@ -1,4 +1,5 @@
 import json
+import importlib.util
 import select
 import signal
 import subprocess
@@ -6,9 +7,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-tool, build = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+tool = Path(sys.argv[1]).resolve()
+workspace = Path(__file__).resolve().parent.parent / "resources" / "test-workspaces"
+workspace.mkdir(parents=True, exist_ok=True)
 identifier = "ae1b5aa2-6219-45b5-b63a-70532d790027"
-with tempfile.TemporaryDirectory(prefix="maintenance-cli-", suffix=".societycontainer", dir=build) as temporary:
+with tempfile.TemporaryDirectory(prefix="maintenance-cli-", suffix=".societycontainer", dir=workspace) as temporary:
     root = Path(temporary)
     (root / ".society-drive.json").write_text(json.dumps({
         "type": "SocietyDrive", "schemaVersion": 1, "identifier": identifier
@@ -18,10 +21,37 @@ with tempfile.TemporaryDirectory(prefix="maintenance-cli-", suffix=".societycont
     assert empty == {"tempRemoved": 0, "logsRemoved": 0, "cacheRemoved": 0, "bytesRemoved": 0,
                      "skippedBusy": 0, "errors": []}
     assert len(list(root.iterdir())) == 1
+    package = root / ".society-file-provider" / "store"
+    orphan = package / "snapshot-42-1"
+    orphan.mkdir(parents=True)
+    (orphan / "payload").write_text("snapshot", encoding="utf-8")
+    (root / ".society-write-other").write_text("keep", encoding="utf-8")
+    scoped = json.loads(subprocess.check_output(command + ["--once", "--provider-snapshots-only"]))
+    assert scoped["tempRemoved"] == 1 and scoped["bytesRemoved"] == 8 and not scoped["errors"]
+    assert not orphan.exists() and (root / ".society-write-other").exists()
+    module_path = Path(__file__).resolve().parent.parent / "src/Storage/storage_maintenance.py"
+    spec = importlib.util.spec_from_file_location("storage_maintenance", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    orphan = package / "snapshot-43-1"
+    orphan.mkdir()
+    (orphan / "payload").write_text("python", encoding="utf-8")
+    api = module.StorageMaintenance(tool)
+    py_report = api.cleanup_provider_snapshots(root, identifier)
+    assert py_report["tempRemoved"] == 1 and py_report["bytesRemoved"] == 6
+    assert not orphan.exists() and (root / ".society-write-other").exists()
+    try:
+        api.cleanup_provider_snapshots(root, "be1b5aa2-6219-45b5-b63a-70532d790027")
+        raise AssertionError("Python API accepted a mismatched container identity")
+    except module.StorageMaintenanceError:
+        pass
+    (root / ".society-write-other").unlink()
     (root / ".society-write-cli").write_text("test", encoding="utf-8")
     once = json.loads(subprocess.check_output(command + ["--once"]))
     assert once["tempRemoved"] == 1 and once["bytesRemoved"] == 4
-    for invalid in (["--once", "--watch"], ["--watch", "--interval-seconds", "0"],
+    for invalid in (["--once", "--watch"], ["--watch", "--provider-snapshots-only"],
+                    ["--once", "--provider-snapshots-only", "--provider-snapshots-only"],
+                    ["--watch", "--interval-seconds", "0"],
                     ["--watch", "--interval-seconds", "300junk"]):
         assert subprocess.run(command + invalid, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE).returncode == 2

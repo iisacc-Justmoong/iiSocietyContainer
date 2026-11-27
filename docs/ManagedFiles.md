@@ -1,5 +1,10 @@
 # 실제 저장·검색과 iiFileProvider 연동
 
+휴지통 최종 삭제가 이력 삭제의 첫 트랜잭션에서 실패하면 선택한 원본과 관련
+문서는 휴지통의 원래 위치로 되돌린다. 여러 데이터베이스와 파일시스템 사이에
+전역 트랜잭션이 없으므로 프로세스 중단 및 일부 기록이 이미 삭제된 뒤의 오류는
+별도의 복구가 필요할 수 있다.
+
 ## 저장 계약
 
 ### 파일과 내부 메타데이터의 조작 단위
@@ -12,15 +17,15 @@
 `FileOperations`에 원본 경로를 전달하며, 내부 파일을 독립적으로 열거나 복사·이름 변경·
 삭제할 수 없다.
 
-Society의 분류 JSON은 공개 섹션 밖 `.society-runtime/classifications/<섹션 키>/`에
-파일의 섹션 상대 주소로 연결해 저장한다. 주소 변경 시 분류 문서도 새 주소로 옮기며,
-내용 해시와 무관한 `fileKey` 및 관리 자원 ID를 사용한다. 외부에서 가져온 기존
-인접 `<파일>.iisacc.json`은 형식과 소유자를 검증한 뒤 비공개 저장소에 게시하고
-원본 바이트를 `.legacy`에 보존한다. 원본과 연결할 수 없거나 형식이 손상된 문서는
-`unresolved`에 원래 논리 주소·이유·SHA-256을 가진 복구 기록과 함께 보존하며,
-해결 전까지 백그라운드 작업 오류로 다시 보고한다. 리디렉션되거나 4 MiB를 넘는
-문서는 자동 이동하지 않고 원래 위치와 수동 조치가 필요함을 보고한다. 복제본은
-자체적으로 원본 문서를 재분류하지 않으며 호스트에서 처리해야 한다.
+새 파일의 분류 JSON은 파일이 속한 디렉터리의 `<파일>.iisacc.json`에 둔다.
+컨테이너의 SQLite 색인은 이 문서의 상대 주소만 저장한다. 문서는 고유 파일 ID와
+네이티브 파일 식별자에 연결되며 동일한 해시를 가진 파일도 별개의 자원이다.
+이전 릴리스가 보관한 비공개 분류 및 객체 이력은 소유자와 판본을 검증하며 유지한다.
+파일이 외부에서 다른 네이티브 파일로 교체되면 이전 소유자를 새 파일에 붙이지
+않고 추적 상태를 `stale`로 반환한다.
+기존 인접 문서의 소유권이 불명확하면 자동으로 가져오거나 덮어쓰지 않는다.
+고정 저장소가 없고 이전 공급자 이력이 발견되면 기록·파일 조작·재조정을
+중단한다. 모든 구버전 프로세스를 중지하고 이력을 오프라인 이전한 뒤 재개한다.
 
 현재 격리 대상은 iiFileProvider의 `.iisacc.json` 분류 문서이다. 모델이 가져온
 `.model.json` 및 `.civitai.info`와 패키지 내부의 설정은 기존 모델 형식의
@@ -67,51 +72,94 @@ SDK 내부 `AssetObject`는 일반 파일과 모델의 조작 구성원 및 목�
 사용해 일반 백그라운드 수집보다 먼저 진행하고, 다른 대화형 파일 편집이 도착하면
 다시 양보한다. 중단된 원본 수집은 안전한 임시 데이터를 정리하고 재검증 후 재시도한다.
 
-공개 섹션의 파일은 기존 네이티브 파일 그대로 유지한다. 관리 데이터는 컨테이너 루트의 `.society-file-provider/<컨테이너 ID의 SHA-256>/objects.sqlite3`에 기록한다. `FileRepository::packagePath(root, identifier)`로 위치를 얻는다. 미러가 호스트 ID를 채택할 때 새 ID는 독립된 저장소를 사용하며 이전 이력은 보존한다. 열린 SQLite DB나 WAL을 이름 변경하여 옮기지 않는다. 각 섹션의 `.iisacc-file-provider/catalog.sqlite3`에는 검색용 분류 인덱스가 있다. 이 디렉터리와 SQLite의 WAL·SHM을 개별 파일처럼 복사하거나 삭제해서는 안 된다. 백업 시 기록자를 중지하고 컨테이너 전체를 일관되게 보관해야 한다.
+공개 섹션의 파일은 기존 네이티브 파일 그대로 유지한다. 관리 저장소는 각
+컨테이너의 고정 경로 `.society-file-provider/store/objects.sqlite3`을 사용한다.
+경로는 컨테이너 식별자와 무관하며, `FileRepository::packagePath(root)`로 얻는다.
+기존 두 인자 호출은 바이너리 호환을 위해 같은 경로를 반환한다. 미러가 새 호스트
+식별자를 채택하더라도 기존 기기 로컬 저장소 식별자를 사용해 이력을 유지한다.
+이전 저장소가 있고 고정 경로가 없다면 빈 저장소를 자동 생성하지 않는다. 이전 DB와
+WAL의 소유자와 사용 상태를 확인한 명시적 이전이 필요하며 이전 이력은 보존한다.
+열린 SQLite DB나 WAL을 이동하지 않는다. 각 섹션의
+`.iisacc-file-provider/catalog.sqlite3`에는 검색용 분류 인덱스가 있다. 백업 시
+기록자를 중지하고 컨테이너 전체를 일관되게 보관해야 한다.
 
-일반 파일의 확정 등록은 `ObjectStore::importDocument()`를 사용한다. RAW 원본과 편집본 객체가 한 트랜잭션에서 생성되고 동일한 불변 데이터 블록을 참조한다. 공개 파일 자체와 관리 저장소의 원본 보관은 별도로 존재하므로 최초 도입 시 원본 보관 용량이 추가로 필요하다. 큰 파일도 1 MiB 단위로 읽으며 메모리에 전체 내용을 올리지 않는다.
+이전 해시 이름의 저장소 하나를 고정 경로로 옮길 때는 모든 구버전 앱과
+데몬의 파일 접근을 먼저 완전히 종료한 뒤 `migrateLegacyPackage`를 명시적으로
+호출한다. 현재 대상과 기존 저장소 소유자가 일치하는지, 대상 고정 경로가 비어
+있는지, 협력 작업의 잠금이 해제되었는지 확인하고 디렉터리를 덮어쓰기 없이
+같은 파일시스템에서 한 번에 이름 변경한다. DB 본문과 기존 이력은 복사하거나
+수정하지 않는다. 읽기 전용 연결에 필요한 빈 WAL이나 SHM이 없으면 SQLite의
+query-only 연결로 이 재생성 가능한 보조 파일을 준비한다. 별도로 남은 루트 DB와
+다른 이력 디렉터리는 건드리지 않는다. 루트 DB만 남은 구형 컨테이너는 이 도구로
+자동 이전하지 않으며 빈 고정 저장소도 만들지 않는다.
+잠금은 이전 코드의 유휴 읽기 연결까지 확인하지 못하므로 사용 중인 앱을
+종료하는 절차를 대신하지 않는다. 전환 실패 시 원래 경로와 충돌 대상은 보존한다.
+CLI `iiSocietyContainerDriveTool provider-migrate <컨테이너> <이전 디렉터리 이름>
+--offline`과 Python `ProviderLayout.migrate_legacy(..., offline=True)`는 같은 네이티브
+검사를 사용한다. `--offline`은 호출자가 모든 구버전 프로세스를 종료했다는
+운영 전제이며 프로세스를 자동으로 종료하거나 부재를 증명하지 않는다. 비어 있지
+않은 WAL이나 롤백 저널은 자동으로 체크포인트하지 않고 이전을 거부한다.
+이미 호스트 식별자를 채택한 구버전 패키지에서 저장소 소유자가 현재의 기기 로컬
+식별자와 다르면 이전을 거부한다. 이 경우 어떤 이력을 선택하고 연결할지 확인하기
+전에는 저장소 식별자를 임의로 바꾸거나 별도의 빈 저장소를 만들지 않는다.
 
-`Models/`에 새로 복사되거나 발견된 파일은 Catalog에 직접 등록하고 파일 내용을
-객체 데이터베이스에 복제하지 않는다. Catalog 식별자는 경로와 별개이며, 이
-단계에서는 불변 내용 판본과 복구 가능한 원본이 확정됐다고 주장하지 않는다.
-이전에 확정된 관리 객체는 기존 식별자와 이력을 보존하고 기존 수집 규칙으로
-관리한다. 파일 삭제·이동·복원 시 실제 파일과 부속 메타데이터를 보존한다.
-직접 등록된 모델의 일반 Catalog 검색과 `fileTracking()`은 실제 파일을 확인한 뒤
-Catalog 키를 반환한다. ObjectStore의 원본 바이트·세션·온톨로지 관계가 자동으로
-생기는 것은 아니며 이러한 정보가 없는 상태를 명시한다.
-단일 모델 파일을 모델 저장소로 복사·복제할 때에도 같은 정책을 적용한다. 미확정
-모델의 주요 가중치 파일을 휴지통에 옮겨도 백그라운드 수집이 내용을 새로 복제하지
-않는다. 다른 파일이 이전 Catalog 경로를 점유하면 동일 자원으로 임의 병합하지 않는다.
+### 파일 기록 및 삭제 계약
 
-RAW 원본의 바이트는 변경하지 않는다. `original(workingKey)`로 최초 원본을 찾고, 편집본에는 `reviseFile`로 수정 버전을 기록한다. 분류 메타데이터 변경은 RAW의 `reviseMetadata` 및 메타데이터 diff에 남는다. 작업 시작·정상 종료와 앱 이름·버전·프로젝트·문서 문맥은 같은 작업 세션으로 연결된다. 인증 정보가 없는 기록자는 `local:unknown / unknown`으로 기록하며, 이를 원작자 또는 로그인 사용자로 간주하지 않는다. 원작자 증명과 인증 서명을 제공하는 기능은 아니다.
+`recordFile()`과 `recordFileForUserJob()`은 선택한 새 파일에 디렉터리 소유
+메타데이터를 만들고 본문을 객체 저장소에 복제하지 않는다. 해시는 `indexAsset()`이
+파일을 제한된 버퍼로 읽어 계산하며 문서에만 기록한다. 기존 파일의 검증된 레거시
+분류는 그 카탈로그의 소유자로 남는다. `FileRepository::observe()`는 이전 객체의
+현재 바이트가 이미 기록된 내용과 일치할 때만 메타데이터를 갱신하며, 새 파일이나
+바뀐 본문의 스냅샷 생성은 거부한다. `captureTree()`도 내용 캡처를 거부한다.
 
-기존 파일을 처음 등록하는 시점의 바이트가 관리 원본이다. 과거에 관찰하지 못한 수정이나 등록 전에 삭제된 파일을 복원할 수는 없다.
+백그라운드 `reconcile()`은 기존 카탈로그의 확인된 항목과 기록만 재조정하며 새
+본문이나 새 레거시 카탈로그 항목을 수집하지 않는다. 원래 파일이 없는 과거
+스냅샷과 대상이 아닌 이력은 보존한다. 휴지통 이동은 기록을 유지한다. 최종 삭제는
+선택한 파일과 문서를 제거하고, 소유자·판본이 확인된 경우 해당 객체와 RAW 이력,
+전용 데이터 블록, 카탈로그 분류 및 entitlement를 정리한다. 다른 객체가 참조하는
+블록과 확인할 수 없는 과거 기록은 보존한다.
+
+저장된 의미 디렉터리가 삭제 대상을 직접 참조하면 삭제 전에 충돌을 보고한다.
+파일과 여러 데이터베이스는 하나의 트랜잭션이 아니다. 삭제 중 후속 작업이
+실패하면 오류와 휴지통 복구 기록을 남기지만 이미 제거한 파일이나 이력을 자동으로
+복원하지는 못한다. SQLite의 삭제된 페이지는 재사용되며 운영체제의 디스크 공간이
+즉시 줄거나 파일시스템 스냅샷에서 바이트가 지워지는 것을 보장하지 않는다.
 
 ## 실제 경로
 
-- `FileOperations`의 복제·가져오기·이동·이름 변경·Deleted 이동·영구 삭제가 등록·이동·tombstone으로 이어진다. 같은 관리 객체 키를 사용하는 이동은 사용자 온톨로지 관계도 유지한다. 일반 이동은 수집한 편집본과 네이티브 위치를 다시 연결하고 저장된 블록을 재사용한다. 삭제는 대용량 payload 읽기·다운로드·복제 락을 기다리지 않는다. 아직 관리되지 않은 기존 파일을 삭제 시점에 강제로 수집하지 않으며, 이미 관리 중인 파일의 원본과 이력은 보존한다. Deleted로 이동한 최신 바이트의 추가 수집은 백그라운드 intake에 맡긴다.
-- `SharedStorage::publishGeneratedImage()`는 완성된 PNG 발행 후 기록한다.
-- `recordFile()`은 단일 발행 결과를 기록하고, `reconcileFiles()`는 외부 유입·수정·삭제를 처리한다. 이 함수들은 I/O 작업자에서 호출한다. 두 함수 모두 `std::stop_token`을 받아 원본 수집을 취소할 수 있다. 취소해도 이미 발행한 공개 파일은 삭제하지 않으며 다음 수집에서 재시도한다.
-- Helper의 비동기 미러 갱신과 호스트 인덱서가 외부 유입을 처리한다. 취소되거나 실패한 전체 스캔은 삭제 정리 단계에 진입하지 않는다. 미리보기와 메타데이터 동반 파일, 숨김·관리 디렉터리와 링크는 사용자 파일로 수집하지 않는다.
-- `fileInformation()`의 `managed` 필드에는 편집본 키·버전·RAW 키·원본 해시·작업 세션·온톨로지 버전이 포함된다. 읽기만 하는 상세 조회는 관리 저장소를 새로 만들지 않는다. 아직 등록되지 않은 파일의 상태는 `pending`이다.
+- `FileOperations`는 같은 볼륨의 이름 변경, 이동, 복제, 휴지통과 복원에서
+  디렉터리 문서와 모델 부속 파일의 소유권을 함께 처리한다. 복제본은 새로운 ID를 받는다.
+- 분류된 파일의 볼륨 간 휴지통 이동·복원은 새 네이티브 식별자를 안전하게 재연결하는
+  처리가 아직 없어 원본을 변경하기 전에 오류로 중단한다.
+- `SharedStorage::publishGeneratedImage()`와 명시적 기록은 파일 본문을 보관하지 않는다.
+  `reconcileFiles()`와 기록 API는 취소 토큰을 받으며 발행된 공개 파일은 보존한다.
+- `fileInformation()`과 `fileTracking()`은 선택한 파일의 현재 문서와 네이티브
+  식별자를 확인한다. 기존 기록의 해시를 변경된 현재 파일의 해시로 표시하지 않는다.
 
-파일 쓰기 전 `observe()`로 기존 내용을 기록하고, 정상 발행 후 다시 `observe()`한다. 원본 데이터 쓰기, 객체 DB, 분류 DB, 온톨로지 투영은 하나의 OS 트랜잭션이 아니다. 발행 후 기록 실패 시 이미 저장된 파일을 지우거나 되돌리지 않는다. 오류를 반환하고 다음 intake/명시적 `recordFile` 재시도에서 관리 투영을 복구한다. 불변 RAW/편집본 최초 생성 두 객체와 각 DB 내부 변경은 각각 트랜잭션으로 보호된다.
+파일시스템과 색인 사이에 단일 OS 트랜잭션은 없다. 외부의 비협조적 변경이나
+중단으로 소유자가 충돌하면 임의로 병합하지 않고 오류를 반환한다.
 
-일반 경로의 등록은 네이티브 크기·mtime·ctime·파일 식별자로 변경을 확인한다. 관찰하지 못한 중간 수정은 추정하여 기록하지 않는다. 동일 섹션에서 원본 파일 식별자를 유지한 외부 이름 변경도 분류 인덱스와 `society:catalogKey` 관계를 통해 관리 객체를 재연결한다. 외부에서 파일을 지우고 새 바이트를 다른 이름으로 복사하면 새 객체가 된다. 네이티브 파일 트리와 저장소를 동시에 조작하는 비협조적 외부 작성자에 대한 전역 트랜잭션은 제공하지 않는다.
+## 선택 파일의 디렉터리 메타데이터 조회
 
-Apple 플랫폼의 Qt 경계에서는 한글 파일명의 NFC/NFD 동등성을 확인한 뒤 정규 경로를 사용한다. 링크·junction·상위 경로 검사는 유지하고, 관리 키는 `FileTree`가 반환하는 실제 네이티브 철자를 사용한다. 다른 플랫폼에서 서로 다른 NFC/NFD 파일명을 임의로 합치지 않는다.
+조회는 컨테이너의 경로 전용 색인에서 주소를 찾고 파일 옆 문서를 그때 읽는다.
+문서가 없거나 네이티브 소유자가 다르면 충돌로 처리한다. 현재 해시만 반환하며
+변경된 파일의 이전 해시는 `stale`, 아직 계산하지 않은 해시는 `pending`이다.
+조회 자체는 파일 본문을 읽거나 새 색인을 만들지 않는다.
+
+`searchFiles()`의 일반 검색은 이전 카탈로그와 디렉터리 메타데이터를 함께 검색한다.
+후자는 주소를 제한된 페이지로 순회하고 해당 문서를 읽으며 본문을 색인하지 않는다.
+페이지 커서는 필터에 연결되지만 디렉터리 색인의 변경을 고정하는 스냅샷은 아니다.
+의미 관계 검색은 기존 온톨로지의 기록에 한정된다. 레거시 카탈로그와 새 문서의
+병행 소유권이 확인되면 자동 병합하지 않는다.
 
 ## 온톨로지와 검색
 
 ### 파일 자원의 식별과 관계
 
-관리 파일의 수집(`observe`, `recordFile`, `reconcileFiles`)은 기존 편집본 객체
-키를 **해당 컨테이너 범위의 자원 ID**로 사용한다. 서로 다른 자원은 내용 해시가
-같아도 합치지 않는다. 자원의 현재 내용 판본은 `object-key@object-version`으로
-표현하며, 최초 관찰 또는 내용 SHA-256이 달라진 관찰에서만 새 값을 만든다.
-이동과 분류 메타데이터 변경만으로는 내용 판본이 바뀌지 않는다. 각 판본 ID는
-색인에 누적하고 실제 바이트·차이와 객체 판본의 정본은 iiFileProvider
-ObjectStore가 소유한다. 이전에 관찰하지 못한 내용 판본을 소급해 만들지 않는다.
+기존 ObjectStore 기록은 편집본 키를 자원 ID로 사용하며 과거의 원본과 내용
+판본을 조회할 수 있다. 디렉터리 소유의 새 파일은 독립적인 `fileKey`를 사용하며
+그 ID가 RAW 원본이나 저장된 내용 판본의 존재를 뜻하지 않는다. 해시가 같다는
+이유로 다른 파일을 합치지 않는다.
 
 `FileRepository::resource(path)`는 자원 ID, 컨테이너 ID, 현재 내용 판본과
 판본 ID 목록, 논리 위치와 로컬 locator, 내용·최초 원본·Entitlement SHA-256 및 객체 기록
@@ -119,13 +167,13 @@ ObjectStore가 소유한다. 이전에 관찰하지 못한 내용 판본을 소�
 위치는 마지막으로 기록한 로컬 관찰이며 현재의 접근 권한이나 원격 보존을
 보장하지 않는다. 조회 시 파일의 존재와 권한을 다시 확인해야 한다.
 `SharedStorage::fileTracking()`의 `resource`와 `fileInformation()`의
-`managed.resource`에도 같은 자원 정보를 노출한다. 아직 수집되지 않은 파일은 `pending`이다.
+`managed.resource`에도 같은 자원 정보를 노출한다. Catalog 전용 파일은 기록된 판본이 없는 작업 사본으로 표시하고 아직 등록되지 않은 파일은 `pending`이다.
 
-모든 새 자원의 기본 Entitlement는 `{"schemaVersion":1,"status":"unassigned","grants":[]}`이다.
+기존 객체 저장소 자원의 기본 Entitlement는 `{"schemaVersion":1,"status":"unassigned","grants":[]}`이다.
 이는 권한을 부여하거나 인증을 증명하지 않는다. JSON 객체를 `setEntitlement()`로
 교체할 수 있으며 유효하지 않은 JSON, 중복 키, 64 KiB 초과 문서는 거절한다.
-JSON 정본은 객체 온톨로지에 기록되고, 별도 `.society-file-provider/<저장소 ID
-해시>/entitlements/<객체 키 해시>.json` 파일도 iiFileProvider를 통해 생성된다.
+JSON 정본은 객체 온톨로지에 기록되고, 별도 `.society-file-provider/store/
+entitlements/<객체 키 해시>.json` 파일도 iiFileProvider를 통해 생성된다.
 `resource()`의 `entitlementFileStatus`는 `ready`, `missing`, `conflict`,
 `unavailable`을 구분한다. 파일이 없으면 다음 수집에서 정본으로 복구한다.
 외부에서 다른 내용으로 변경했다면 덮어쓰지 않고 충돌로 남긴다. 수정은 기존
@@ -149,23 +197,25 @@ JSON 정본은 객체 온톨로지에 기록되고, 별도 `.society-file-provid
 `society:resourceId`, `society:containerId`, `society:contentRevision`,
 `society:contentSha256`, `society:originalSha256`, `society:location`,
 `society:entitlementSha256`, `society:jobId`, `society:replicaId`, `society:publicationId`도 온톨로지 조건으로
-조회할 수 있다. 인덱스 검색은 원본 파일의 현재 존재를 다시 확인하지만 전역적인
-파일 시스템 트랜잭션이나 권한 판정을 제공하지 않는다.
+조회할 수 있다. `FileRepository`의 분류 및 자원 속성 검색은 실제 파일의 존재와 Catalog가 기록한 물리 식별자가 현재 경로와 일치하는지 다시 확인한다.
+검증이 실패한 행은 제외하므로 페이지가 요청 수보다 적어도 다음 cursor가 있을 수 있다. 검색 결과는 고정된 파일 핸들이 아니며 전역적인 파일 시스템 트랜잭션이나 권한 판정을 제공하지 않는다.
 Society의 `SharedStorage::searchFiles()`에서도
 `{"resourceAttribute":{"key":"workflow:campaign","value":"aurora"}}`와
 기존 `limit`·`cursor`로 같은 속성을 검색한다. 다른 검색 모드와 혼합하지 않는다.
 
 ```cpp
-auto file = repository.observe("files/cover.png");
-auto resource = repository.resource(file.path);
-repository.setResourceAttribute(file.path, "workflow:campaign", "aurora");
+// 이 예시는 이미 기록되고 현재 소유권이 확인된 레거시 파일에 적용된다.
+auto file = repository.lookup("files/cover.png");
+if (!file || !repository.ownsResidentFile(file->path)) return;
+auto resource = repository.resource(file->path);
+repository.setResourceAttribute(file->path, "workflow:campaign", "aurora");
 auto page = repository.findResourceAttribute("workflow:campaign", "aurora");
-repository.setReplica(file.path, {"replica-id", resource->contentRevision, "device:locator"});
-repository.exportEntitlement(file.path, "/selected/destination/Entitlement.json");
+repository.setReplica(file->path, {"replica-id", resource->contentRevision, "device:locator"});
+repository.exportEntitlement(file->path, "/selected/destination/Entitlement.json");
 ```
 
-이 경로의 적용 범위는 기존 관리 저장소가 수집하는 일반 파일이다. 기존 파일과
-외부 유입 파일은 성공한 intake 또는 reconciliation 이후 자원 정보가 생긴다.
+이 관계 API는 이미 객체 저장소에 기록된 레거시 파일에 적용된다. 새 디렉터리
+메타데이터 파일은 별도의 파일 ID와 현재 해시를 제공한다.
 링크·숨김 관리 문서와 `.iiproject` 패키지 내부는 기존 안전·소유권 경계에 따라
 수집하지 않는다. 패키지 내부와 별도 저장소에 대한 전역 자원 전환은 이 API가
 보장하지 않는다.
@@ -193,7 +243,7 @@ auto folder = storage->searchFiles({{"directory", "Projects/Launch"}}, &error);
 ]}
 ```
 
-RAW 내부 경로와 삭제된 편집본은 공개 검색에서 제외한다. 오래된 분류 행이 있더라도 관리 객체의 현재 경로와 실제 파일을 다시 확인한다. 파일 payload와 미리보기 디코딩은 검색 결과 수집에 사용하지 않는다. 온톨로지 검색은 관계 검색이며 RDF/OWL/SPARQL 엔진이나 OS 커널 마운트가 아니다.
+RAW 내부 경로와 삭제된 편집본은 공개 검색에서 제외한다. `FileRepository::search`는 Catalog의 현재 경로와 물리 식별자를 확인하고, `findResourceAttribute`는 관리 객체도 확인한다. 다른 파일이 같은 경로를 점유하면 이전 분류와 속성을 새 파일의 검색 결과로 표시하지 않는다. 검증 후 외부 작성자가 파일을 다시 교체할 수 있으므로 검색 이후 파일을 여는 작업은 별도 신원 검사가 필요하다. 파일 payload와 미리보기 디코딩은 검색 결과 수집에 사용하지 않는다. 온톨로지 원시 질의는 기록된 관계 검색이며 이 두 Repository 검색의 파일 신원 확인을 대신하지 않고, RDF/OWL/SPARQL 엔진이나 OS 커널 마운트가 아니다.
 
 ## 동시성 및 검증
 
@@ -206,7 +256,13 @@ RAW 내부 경로와 삭제된 편집본은 공개 검색에서 제외한다. �
 
 전체 재조정은 파일 부재를 발견해도 같은 lease를 얻은 뒤 객체의 현재 경로·판본과 실제 파일 부재를 다시 확인하고 tombstone을 기록한다. 따라서 협조적인 이동이 이전 경로를 없애고 새 경로를 게시하는 사이, 오래된 스캔이 이동한 객체를 삭제 처리하지 않는다. 기다리는 삭제 정리도 취소할 수 있다. 이 계약은 Repository lease를 사용하지 않는 외부 파일 작성자까지 직렬화하지 않는다.
 
-`tests/file_repository.cpp`는 RAW·바이트 diff·메타데이터·세션·FTS·가상 폴더·이동·삭제·링크·취소·재열기와 자원·Entitlement·관계 색인, 기존 객체의 비파괴 수집을 검증한다. `tests/file_repository_locking.cpp`는 배타 콜백의 중첩·예외·취소와 재조정의 경합·취소를 검사한다. `tests/managed_storage.cpp`는 실제 `FileOperations`와 `SharedStorage`의 저장/검색 경로를 검증한다. `tests/native_consumer/resource.cpp`는 설치 패키지의 자원 API를 검사한다. `tests/dashboard.cpp`는 파일명에 없는 메타데이터와 온톨로지 조건이 Dashboard 결과를 결정하는지 확인한다. 파일 작업과 관리 저장소 검사의 임시 컨테이너는 `resources/test-workspaces`에서 생성하고 종료 시 정리한다.
+`tests/file_repository.cpp`는 RAW·바이트 diff·메타데이터·세션·FTS·가상 폴더·이동·삭제·링크·취소·재열기와 자원·Entitlement·관계 색인, 기존 객체의 비파괴 수집을 검증한다. 같은 경로가 다른 파일로 교체된 경우 읽기 전용·쓰기 소유자 모두 이전 분류와 속성을 검색에서 제외하고 원래 파일을 되돌리면 결과를 복구하는지도 확인한다. `tests/file_repository_locking.cpp`는 배타 콜백의 중첩·예외·취소와 재조정의 경합·취소를 검사한다. `tests/managed_storage.cpp`는 실제 `FileOperations`와 `SharedStorage`의 저장/검색 경로를 검증한다. `tests/native_consumer/resource.cpp`는 설치 패키지의 자원 API와 경로 점유자 교체 시의 검색 보호를 검사한다. `tests/dashboard.cpp`는 파일명에 없는 메타데이터와 온톨로지 조건이 Dashboard 결과를 결정하는지 확인한다. 파일 작업과 관리 저장소 검사의 임시 컨테이너는 `resources/test-workspaces`에서 생성하고 종료 시 정리한다.
+
+Repository 및 SharedStorage 검사는 전체 재조정이 새 파일이나 기존 기록 파일의
+편집을 자동 보관하지 않으면서 Catalog 검색을 유지하는지도 확인한다.
+`iiSocietyContainerManagedStorageTests --intake-policy-only`는 이 SharedStorage
+경계와 오래된 판본 표시만 격리하여 검사한다. 동시성 검사는 명시적 대형 파일
+기록이 전경 작업에 로킹을 양보하는지와 양보 후 이동이 완료되는지를 구분한다.
 
 검사에서 `OutputFile`로 새 테스트 입력을 만든 경우 Provider의 비동기 표시 메타데이터 작업이 끝난 뒤 수집한다. 수집 중 변경된 원본을 거절하는 실제 안전 검사는 그대로 유지한다.
 

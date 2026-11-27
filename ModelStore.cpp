@@ -7,6 +7,7 @@
 #include "src/ExclusiveRename.h"
 #include "src/FileTreePaths.h"
 #include <FileCatalog.h>
+#include <DirectoryMetadataIndex.h>
 #include <iiFileProviderPresentation.h>
 #include <QElapsedTimer>
 #include <QDir>
@@ -17,6 +18,9 @@
 #include <algorithm>
 #include <exception>
 #include <filesystem>
+#include <set>
+#include <string_view>
+#include <vector>
 
 namespace iiSocietyContainer {
 namespace {
@@ -269,8 +273,35 @@ QString ModelStore::indexAsset(const QString &path, QString *error) const
             throw std::runtime_error("The native model spelling could not be verified.");
         const auto spelling = entry.value->path.lexically_relative(nativeRoot).generic_u8string();
         std::string key(spelling.begin(), spelling.end());
-        iiFileProvider::FileCatalog catalog(nativeRoot, iiFileProvider::FileCatalog::Access::Create,
-            FileRepository::classificationDirectory(detail::nativePath(m_drive.rootPath()), "models"));
+        const auto containerRoot=detail::nativePath(m_drive.rootPath());
+        if (FileRepository::requiresLegacyMigration(containerRoot))
+            throw std::runtime_error("Legacy file history requires offline migration before model indexing.");
+        const auto metadataDatabase=containerRoot/".iisacc-file-provider"/"metadata-paths.sqlite3";
+        if (std::filesystem::exists(metadataDatabase)) {
+            iiFileProvider::DirectoryMetadataIndex index(containerRoot,iiFileProvider::DirectoryMetadataIndex::Access::ReadOnly);
+            const auto address=entry.value->path.lexically_relative(containerRoot).generic_u8string();
+            const std::string name(reinterpret_cast<const char *>(address.data()),address.size());
+            if (index.contains(name)) {
+                const auto storage=SharedStorage::inspect(m_drive.rootPath(),error);
+                if (!storage) return {};
+                const auto tracking=storage->fileTracking(StoreSection::Models,QString::fromUtf8(key),error);
+                if (error && !error->isEmpty()) return {};
+                if (tracking.value("resourceStatus")!="directory-metadata-only")
+                    throw std::runtime_error("The directory metadata owner cannot be verified.");
+                const auto id=tracking.value("resource").toObject().value("id").toString();
+                if (id.isEmpty()) throw std::runtime_error("The directory metadata identity is missing.");
+                return id;
+            }
+        }
+        const auto catalogDatabase=nativeRoot/".iisacc-file-provider"/"catalog.sqlite3";
+        std::error_code statusError;const auto catalogStatus=std::filesystem::symlink_status(catalogDatabase,statusError);
+        if (statusError && statusError!=std::errc::no_such_file_or_directory) throw std::runtime_error(statusError.message());
+        if (std::filesystem::is_symlink(catalogStatus) ||
+            (std::filesystem::exists(catalogStatus) && !std::filesystem::is_regular_file(catalogStatus)))
+            throw std::runtime_error("The existing model catalog is redirected.");
+        if (std::filesystem::is_regular_file(catalogStatus)) {
+        iiFileProvider::FileCatalog catalog(nativeRoot, iiFileProvider::FileCatalog::Access::ReadWrite,
+            FileRepository::classificationDirectory(containerRoot, "models"));
         auto previous = catalog.lookupPath(key);
 #ifdef Q_OS_MACOS
         if (!previous) {
@@ -278,19 +309,37 @@ QString ModelStore::indexAsset(const QString &path, QString *error) const
             if (composed != key) previous = catalog.lookupPath(composed);
         }
 #endif
+        if (!previous) previous=catalog.lookupIdentity(key);
         if (previous) {
-            try { (void)catalog.read(previous->key, 0, 1); }
-            catch (const std::exception &) {
+            if (!catalog.matchesIdentity(previous->key,key)) {
                 fail(error, QStringLiteral("A different file already has this catalog path. Resolve the existing entry before indexing."));
                 return {};
             }
-            key = previous->path;
+            const auto indexed = catalog.registerFile(key);
+            if (!indexed.metadataWritten) { fail(error, QString::fromStdString(indexed.metadataError)); return {}; }
+            return QString::fromStdString(indexed.file.key);
         }
-        const auto indexed = catalog.registerFile(key);
-        if (!indexed.metadataWritten) {
-            fail(error, QString::fromStdString(indexed.metadataError)); return {};
         }
-        return QString::fromStdString(indexed.file.key);
+        auto privateDocument=FileRepository::classificationDirectory(containerRoot,"models")/entry.value->path.lexically_relative(nativeRoot);
+        privateDocument += ".iisacc.json";
+        statusError.clear();const auto privateStatus=std::filesystem::symlink_status(privateDocument,statusError);
+        if ((statusError && statusError!=std::errc::no_such_file_or_directory) ||
+            std::filesystem::exists(privateStatus) || std::filesystem::is_symlink(privateStatus))
+            throw std::runtime_error("The model has an unverified legacy classification.");
+        if (std::filesystem::exists(FileRepository::packagePath(containerRoot)/"objects.sqlite3")) {
+            const auto storage=SharedStorage::inspect(m_drive.rootPath(),error);
+            if (!storage) return {};
+            const auto repository=storage->fileRepository({},FileRepository::Access::ReadOnly);
+            if (repository->lookup("models/"+key))
+                throw std::runtime_error("The model has existing history requiring classification reconciliation.");
+        }
+        const auto address=entry.value->path.lexically_relative(containerRoot).generic_u8string();
+        const std::string name(reinterpret_cast<const char *>(address.data()),address.size());
+        iiFileProvider::DirectoryMetadataIndex index(containerRoot,iiFileProvider::DirectoryMetadataIndex::Access::Create);
+        const auto document=index.observeAsset(name);
+        const auto id=QJsonDocument::fromJson(QByteArray::fromStdString(document)).object().value("fileKey").toString();
+        if (id.isEmpty()) throw std::runtime_error("The model metadata identity is missing.");
+        return id;
     } catch (const std::exception &failure) {
         fail(error, QString::fromUtf8(failure.what())); return {};
     }
@@ -425,6 +474,46 @@ QString ModelStore::relocate(const QString &path, std::optional<ModelType> type,
             }
             if (reserved) continue;
         }
+        struct MetadataMove {std::string from,to,document,updated;};
+        std::vector<MetadataMove> metadataMoves;
+        std::unique_ptr<iiFileProvider::DirectoryMetadataIndex> directoryOwner;
+        try {
+            const auto containerRoot=detail::nativePath(m_drive.rootPath());
+            const auto database=containerRoot/".iisacc-file-provider"/"metadata-paths.sqlite3";
+            if (std::filesystem::exists(database)) {
+                directoryOwner=std::make_unique<iiFileProvider::DirectoryMetadataIndex>(containerRoot,
+                    iiFileProvider::DirectoryMetadataIndex::Access::ReadWrite);
+                std::set<std::string> seen;
+                const auto add=[&](const std::string &from,const std::string &to) {
+                    if (!seen.insert(from).second) return;
+                    const auto document=directoryOwner->read(from);
+                    if (!document) throw std::runtime_error("The model metadata is unavailable.");
+                    metadataMoves.push_back({from,to,*document,{}});
+                };
+                for (const auto &asset:assets) {
+                    const auto oldPath=detail::nativePath(asset.first).lexically_relative(containerRoot).generic_u8string();
+                    const auto newPath=detail::nativePath(asset.second).lexically_relative(containerRoot).generic_u8string();
+                    const std::string from(reinterpret_cast<const char *>(oldPath.data()),oldPath.size());
+                    const std::string to(reinterpret_cast<const char *>(newPath.data()),newPath.size());
+                    if (directoryOwner->contains(from)) add(from,to);
+                    if (!QFileInfo(asset.first).isDir()) continue;
+                    const auto prefix=from+'/';auto cursor=from+".iisacc.json";
+                    for (;;) {
+                        const auto page=directoryOwner->pathsPage(cursor,128);
+                        bool finished=false;
+                        for (const auto &address:page.paths) {
+                            if (!address.starts_with(prefix)) {if (address>=prefix) finished=true;continue;}
+                            constexpr std::string_view suffix=".iisacc.json";
+                            if (!address.ends_with(suffix)) throw std::runtime_error("Invalid model metadata address.");
+                            const auto item=address.substr(0,address.size()-suffix.size());
+                            add(item,to+item.substr(from.size()));
+                        }
+                        if (finished || !page.next) break;
+                        cursor=*page.next;
+                    }
+                }
+            }
+        } catch (const std::exception &failure) { fail(error,QString::fromUtf8(failure.what()));return {}; }
         for (const auto &move : assets) aliases.insert(iiFileProvider::Directory(base).relativeFilePath(move.first), iiFileProvider::Directory(base).relativeFilePath(move.second));
         auto updated = previousJournal; updated.insert("aliases", aliases);
         auto manual = previousJournal.value("manualCategories").toObject();
@@ -457,6 +546,25 @@ QString ModelStore::relocate(const QString &path, std::optional<ModelType> type,
                 return {};
             }
             moved.append(move);
+        }
+        std::size_t metadataMoved=0;
+        try {
+            for (auto &item:metadataMoves) {
+                item.updated=directoryOwner->relocateAsset(item.from,item.to,item.document);
+                ++metadataMoved;
+            }
+        } catch (const std::exception &failure) {
+            bool rolledBack=true;
+            for (auto it=moved.crbegin();it!=moved.crend();++it) rolledBack=rename(it->second,it->first) && rolledBack;
+            if (rolledBack) try {
+                while (metadataMoved) {--metadataMoved;const auto &item=metadataMoves[metadataMoved];
+                    (void)directoryOwner->relocateAsset(item.to,item.from,item.updated);}
+            } catch (const std::exception &) {rolledBack=false;}
+            if (rolledBack) (void)saveJournal(base,previousJournal,nullptr);
+            fail(error,QStringLiteral("Model metadata relocation failed%1: %2")
+                .arg(rolledBack?QStringLiteral(" and was rolled back"):QStringLiteral("; recovery is required"),
+                     QString::fromUtf8(failure.what())));
+            return {};
         }
         if (movedAssets) *movedAssets = assets;
         return destination;
