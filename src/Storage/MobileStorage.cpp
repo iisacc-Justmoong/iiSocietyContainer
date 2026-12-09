@@ -157,6 +157,9 @@ std::expected<MobileContainer,std::string> MobileStorage::prepare(const fs::path
             if(!iiFileProvider::native::createDirectory(location->path/fs::path(name),error) || error)
                 return std::unexpected("Cannot create a mobile Society section");
         }
+        std::error_code spaceError;
+        if(!iiFileProvider::native::createDirectory(location->path/"Space",spaceError) || spaceError)
+            return std::unexpected("Cannot create the mobile Space directory");
         File::create(location->path/".society-drive.json",manifest(uuid()));
         return inspect(location->path,true);
     } catch(const std::exception& error) { return std::unexpected(error.what()); }
@@ -168,6 +171,17 @@ std::expected<MobileMigration,std::string> MobileStorage::migrate(const MobileCo
         if(!local || local->identifier!=source.identifier || !target ||
            contains_path(local->root,target->root) || contains_path(target->root,local->root))
             return std::unexpected("The mobile or Society container is unavailable or changed");
+        // Space is a transactional database outside legacy section migration.
+        // Never report a successful migration while omitting any session data.
+        std::error_code spaceError;
+        const auto space=source.root/"Space";
+        const auto spaceStatus=fs::symlink_status(space,spaceError);
+        if(spaceError && spaceError!=std::errc::no_such_file_or_directory)
+            return std::unexpected("Cannot inspect the mobile Space directory");
+        if(fs::exists(spaceStatus)) {
+            if(!direct_directory(space) || !fs::is_empty(space))
+                return std::unexpected("Space data requires a dedicated migration and was preserved");
+        }
         MobileMigration result;
         // Check all sources before publishing anything, especially SQLite WALs.
         for(const auto& [key,name]:sections) {

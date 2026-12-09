@@ -228,6 +228,31 @@ bool ModelImportService::recategorize(const QString &path, const QString &catego
                 emit stateChanged();
             }, Qt::QueuedConnection);
         };
+        const auto providerRoot=std::filesystem::path(root.toStdU16String())/".society-file-provider";
+        const auto repositoryPath=iiSocietyContainer::FileRepository::packagePath(std::filesystem::path(root.toStdU16String()))/"objects.sqlite3";
+        if (!std::filesystem::exists(repositoryPath)) {
+            if (std::filesystem::exists(providerRoot)) {
+                result->second=tr("Existing file history requires an offline storage migration before reorganizing models.");
+                return;
+            }
+            if (cancelled->load() || recordingStop.stop_requested()) return;
+            const auto companions=iiSocietyContainer::ModelClassifier::companionFiles(path);
+            result->first=store->place(path,*type,&error);
+            if (result->first.isEmpty()) { result->second=error; return; }
+            if (QFileInfo(result->first).isFile() && store->indexAsset(result->first,&error).isEmpty()) {
+                result->second=tr("The model moved, but its metadata needs synchronization: %1").arg(error);return;
+            }
+            for (const auto &companion:companions) {
+                const auto full=companion.startsWith(path+'.');
+                const auto oldPrefix=full?path:QDir(QFileInfo(path).absolutePath()).filePath(QFileInfo(path).completeBaseName());
+                const auto newPrefix=full?result->first:QDir(QFileInfo(result->first).absolutePath()).filePath(QFileInfo(result->first).completeBaseName());
+                const auto destination=newPrefix+companion.mid(oldPrefix.size());
+                if (QFileInfo(destination).isFile() && store->indexAsset(destination,&error).isEmpty()) {
+                    result->second=tr("The model moved, but a companion needs synchronization: %1").arg(error);return;
+                }
+            }
+            return;
+        }
         report(tr("Waiting for the managed library before moving %1…").arg(QFileInfo(path).fileName()));
         while (!cancelled->load() && !recordingStop.stop_requested()) {
             bool mutationCompleted = false;
@@ -241,25 +266,6 @@ bool ModelImportService::recategorize(const QString &path, const QString &catego
                     QList<std::string> companionKeys;
                     for (const auto &companion : companions)
                         companionKeys.append(storage->managedFilePath(StoreSection::Models, QDir(models).relativeFilePath(companion)));
-                    // Capture changed content before a rename; unchanged tracked
-                    // models only require metadata checks, not another full read.
-                    const auto prepare = [&](const std::string &key) {
-                        if (managed->lookup(key)) managed->observe(key, {}, operationStop);
-                    };
-                    if (QFileInfo(path).isDir()) {
-                        std::int64_t cursor = 0;
-                        for (;;) {
-                            if (cancelled->load() || operationStop.stop_requested()) return;
-                            const auto page = managed->objects().index(cursor, 1024);
-                            if (page.empty()) break;
-                            for (const auto &file : page) {
-                                if (cancelled->load() || operationStop.stop_requested()) return;
-                                cursor = file.indexKey;
-                                if (file.path.starts_with(oldKey + '/')) prepare(file.path);
-                            }
-                        }
-                    } else prepare(oldKey);
-                    for (const auto &key : companionKeys) prepare(key);
                     if (cancelled->load() || operationStop.stop_requested()) return;
                     // Once a native move begins, complete its index update even
                     // if a foreground edit arrives. No retry may repeat it.
@@ -270,7 +276,9 @@ bool ModelImportService::recategorize(const QString &path, const QString &catego
                     report(tr("Updating the managed library for %1…").arg(QFileInfo(result->first).fileName()));
                     try {
                         const auto newKey = storage->managedFilePath(StoreSection::Models, QDir(models).relativeFilePath(result->first));
-                        managed->relocated(oldKey, newKey, true);
+                        // Keep the legacy journal at its new address without
+                        // reading or storing the model's current payload.
+                        managed->relocated(oldKey, newKey, false);
                         if (QFileInfo(result->first).isFile() && store->indexAsset(result->first, &error).isEmpty())
                             throw std::runtime_error(error.toStdString());
                         for (qsizetype i = 0; i < companions.size(); ++i) {
@@ -278,7 +286,7 @@ bool ModelImportService::recategorize(const QString &path, const QString &catego
                             const auto oldPrefix = fullPrefix ? path : QDir(QFileInfo(path).absolutePath()).filePath(QFileInfo(path).completeBaseName());
                             const auto newPrefix = fullPrefix ? result->first : QDir(QFileInfo(result->first).absolutePath()).filePath(QFileInfo(result->first).completeBaseName());
                             const auto destination = newPrefix + companions[i].mid(oldPrefix.size());
-                            managed->relocated(companionKeys[i], storage->managedFilePath(StoreSection::Models, QDir(models).relativeFilePath(destination)), true);
+                            managed->relocated(companionKeys[i], storage->managedFilePath(StoreSection::Models, QDir(models).relativeFilePath(destination)), false);
                             if (QFileInfo(destination).isFile() && store->indexAsset(destination, &error).isEmpty())
                                 throw std::runtime_error(error.toStdString());
                         }
@@ -557,11 +565,20 @@ bool ModelImportService::startImport(QList<ModelImportSource> sources, const QSt
                 if (path.isEmpty()) {
                     canRetry = false;
                     result->errors.append(tr("%1: %2").arg(entry.name, error));
-                } else if (!recordObject(path, entry.name, &error)) {
-                    if (!cancelled->load()) result->errors.append(tr("%1: %2").arg(entry.name, error));
                 } else {
-                    result->paths.append(path);
-                    ++result->existing;
+                    // If a previous publication stopped during metadata
+                    // adoption, the source plan permits a guarded retry.
+                    if (!entry.resumablePath.isEmpty() && QFileInfo(entry.resumablePath).isFile() && entry.resumablePath!=path) {
+                        const auto group=iiSocietyContainer::detail::AssetObject::plan(entry.resumablePath,path,true,false,&error);
+                        if (group) try { iiSocietyContainer::detail::publishCopiedClassifications(*drive,group->members); }
+                        catch (const std::exception &failure) { error=QString::fromUtf8(failure.what()); }
+                    }
+                    if (!error.isEmpty() || !recordObject(path, entry.name, &error)) {
+                    if (!cancelled->load()) result->errors.append(tr("%1: %2").arg(entry.name, error));
+                    } else {
+                        result->paths.append(path);
+                        ++result->existing;
+                    }
                 }
             } else readError = entry.read([&](const QString &path) {
               std::lock_guard guard(callbackMutex);
@@ -715,10 +732,11 @@ bool ModelImportService::startImport(QList<ModelImportSource> sources, const QSt
                             emit stateChanged();
                         }, Qt::QueuedConnection);
                     };
+                    QList<QPair<QString,QString>> publishedMembers;
                     const auto destination = category.isEmpty() ? QString()
                         : iiSocietyContainer::detail::AssetObject::publishImport(copy, content ? QString() : input.absoluteFilePath(),
                                                                                  category, name, cancelled, &error,
-                                                                                 &publicationFailure, waiting, catalogReserved);
+                                                                                 &publicationFailure, waiting, catalogReserved,&publishedMembers);
                     publicationBlocked = publicationFailure == iiSocietyContainer::detail::AssetObject::ImportFailure::LockTimeout;
                     if (destination.isEmpty()) {
                         if (error.isEmpty() && !cancelled->load())
@@ -730,7 +748,9 @@ bool ModelImportService::startImport(QList<ModelImportSource> sources, const QSt
                         jobs->checkpoint(bytes(jobId), item, claim.token, publishedCheckpoint(destination, digest.result().toHex()));
                         published = true;
                         canRetry = true;
-                        if (!recordObject(destination, name, &error)) {
+                        try { iiSocietyContainer::detail::publishCopiedClassifications(*drive,publishedMembers); }
+                        catch (const std::exception &failure) { error=QString::fromUtf8(failure.what()); }
+                        if (!error.isEmpty() || !recordObject(destination, name, &error)) {
                             if (!cancelled->load()) result->errors.append(tr("%1 was saved; its managed index needs retry: %2").arg(name, error));
                             return;
                         }

@@ -28,20 +28,26 @@ int main(int argc, char **argv) try {
     const auto path = root / "Files" / "source.txt";
     { native::OutputFile file(path); file << "original"; }
     check(native::Presentation::waitForIdle(10s), "initial presentation did not settle");
-    const auto unknown = FileRepository::packagePath(root, "unknown-fixture");
+    const auto unknownRoot = root / "unknown-container";
+    native::createDirectories(unknownRoot / "Files");
+    const std::vector<FileRepositorySection> unknownSections{{"files", unknownRoot / "Files"}};
+    const auto unknown = FileRepository::packagePath(unknownRoot);
     native::createDirectories(unknown);
     { native::OutputFile file(unknown / "keep.txt"); file << "preserve"; }
     bool unknownRejected = false;
-    try { FileRepository invalid(root, "unknown-fixture", sections); }
+    try { FileRepository invalid(unknownRoot, "unknown-fixture", unknownSections); }
     catch (const std::exception &) { unknownRejected = true; }
     check(unknownRejected && fs::exists(unknown / "keep.txt")
               && std::distance(fs::directory_iterator(unknown), fs::directory_iterator{}) == 1,
           "an unknown nonempty package was changed or accepted");
     FileRepository repository(root, "lock-fixture", sections);
+    FileCatalog catalog(root/"Files",FileCatalog::Access::Create,FileRepository::classificationDirectory(root,"files"));
+    check(catalog.registerFile("source.txt").metadataWritten,"classify old source fixture");
+    (void)repository.objects().importDocument(path,"files/source.txt",{"source.txt"},repository.sessionKey());
     const auto original = repository.observe("files/source.txt");
     const auto operations = FileRepository::packagePath(root, "lock-fixture") / "operations";
     // A foreground writer must be able to interrupt cooperative background
-    // intake rather than waiting for a multi-gigabyte snapshot to finish.
+    // maintenance instead of waiting for a long-running operation to finish.
     std::atomic_bool intakeStarted = false, intakeInterrupted = false, foregroundDone = false, intakeFailed = false;
     std::stop_source cancelIntake;
     std::jthread intake([&] {
@@ -159,40 +165,39 @@ int main(int argc, char **argv) try {
         std::ofstream file(large, std::ios::binary);
         file.seekp(256 * 1024 * 1024 - 1);
         file.put('\0');
-        check(bool(file), "could not prepare the large intake fixture");
+        check(bool(file), "could not prepare the explicit capture fixture");
     }
     const auto package = FileRepository::packagePath(root, "lock-fixture");
     std::stop_source stopScan;
     std::atomic_bool scanDone = false;
     std::jthread scanning([&] {
-        try { FileRepository peer(root, "lock-fixture", sections); (void)peer.reconcile(stopScan.get_token()); }
+        // A direct request must also refuse payload capture and leave a
+        // concurrent foreground operation free to proceed.
+        try { FileRepository peer(root, "lock-fixture", sections); (void)peer.observe("files/large.bin", {}, stopScan.get_token()); }
         catch (const std::exception &) {}
         scanDone = true;
     });
-    bool snapshotSeen = false;
-    const auto snapshotLimit = std::chrono::steady_clock::now() + 30s;
-    while (!scanDone && !snapshotSeen && std::chrono::steady_clock::now() < snapshotLimit) {
-        for (const auto &entry : fs::directory_iterator(package))
-            if (entry.is_directory() && entry.path().filename().string().starts_with("snapshot-")) snapshotSeen = true;
-        if (!snapshotSeen) std::this_thread::sleep_for(2ms);
-    }
     const auto renamed = root / "Files" / "foreground.txt";
-    std::atomic_bool movedDuringScan = false;
+    std::atomic_bool foregroundAcquired = false, movedDuringScan = false;
     std::jthread rename([&] {
         FileRepository peer(root, "lock-fixture", sections);
         peer.withExclusiveOperation([&] {
+            foregroundAcquired = true;
             native::renameFile(path, renamed);
             peer.relocated("files/source.txt", "files/foreground.txt", false);
             movedDuringScan = true;
         });
     });
     const auto renameLimit = std::chrono::steady_clock::now() + 5s;
-    while (!movedDuringScan && std::chrono::steady_clock::now() < renameLimit) std::this_thread::sleep_for(5ms);
-    const bool renameResponsive = movedDuringScan;
+    while (!foregroundAcquired && std::chrono::steady_clock::now() < renameLimit) std::this_thread::sleep_for(5ms);
+    const bool renameResponsive = foregroundAcquired;
     stopScan.request_stop();
     scanning.join(); rename.join();
-    check(snapshotSeen, "large intake did not reach its snapshot checkpoint");
-    check(renameResponsive, "large intake blocked a foreground model operation");
+    for (const auto &entry : fs::directory_iterator(package))
+        check(!entry.is_directory() || !entry.path().filename().string().starts_with("snapshot-"),
+              "disabled file capture created a snapshot directory");
+    check(!repository.lookup("files/large.bin"),"disabled file capture recorded the large file");
+    check(renameResponsive && movedDuringScan, "disabled capture blocked a foreground operation");
     const auto afterPreemption = repository.lookup("files/foreground.txt");
     check(afterPreemption && afterPreemption->key == original.key,
           "preemption lost the renamed resource identity");
@@ -205,7 +210,7 @@ int main(int argc, char **argv) try {
     repository.withExclusiveOperation([&] {
         TemporaryLease other(operations, TemporaryLease::Mode::TryExclusive);
         check(!other.locked(), "exclusive callback did not hold the repository lock");
-        nested = repository.observe("files/source.txt").key == original.key;
+        repository.withExclusiveOperation([&] { nested=repository.lookup("files/source.txt")->key==original.key; });
     });
     check(nested, "nested repository operations did not retain the lock");
     bool rejected = false;
@@ -265,6 +270,8 @@ int main(int argc, char **argv) try {
     const auto destination = root / "Files" / "moved.txt";
     { native::OutputFile file(moveSource); file << "move without losing identity"; }
     check(native::Presentation::waitForIdle(10s), "move source presentation did not settle");
+    check(catalog.registerFile("move.txt").metadataWritten,"classify old move fixture");
+    (void)repository.objects().importDocument(moveSource,"files/move.txt",{"move.txt"},repository.sessionKey());
     const auto moving = repository.observe("files/move.txt");
     const auto originalRevision = repository.resource("files/move.txt")->contentRevision;
     native::Presentation::cancelPending(root / "Files");

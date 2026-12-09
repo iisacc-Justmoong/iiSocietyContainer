@@ -29,13 +29,14 @@ void output(const iiSocietyContainer::StorageMaintenance::Report& report) {
 int main(int argc, char** argv) {
     std::filesystem::path root;
     std::string identifier;
-    bool once = false, watch = false;
+    bool once = false, watch = false, providerSnapshotsOnly = false;
     int interval = 300;
-    const auto usage = [] { std::cerr << "Usage: iiSocietyContainerMaintenanceTool --root <absolute directory> --identifier <UUID> --once|--watch [--interval-seconds <1..86400>]\n"; return 2; };
+    const auto usage = [] { std::cerr << "Usage: iiSocietyContainerMaintenanceTool --root <absolute directory> --identifier <UUID> --once|--watch [--provider-snapshots-only] [--interval-seconds <1..86400>]\n"; return 2; };
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument(argv[i]);
         if (argument == "--once") { if (once) return usage(); once = true; }
         else if (argument == "--watch") { if (watch) return usage(); watch = true; }
+        else if (argument == "--provider-snapshots-only") { if (providerSnapshotsOnly) return usage(); providerSnapshotsOnly = true; }
         else if ((argument == "--root" || argument == "--identifier" || argument == "--interval-seconds") && i + 1 < argc) {
             const std::string_view value(argv[++i]);
             if (argument == "--root") root = std::filesystem::path(std::u8string(value.begin(), value.end()));
@@ -46,10 +47,12 @@ int main(int argc, char** argv) {
             }
         } else return usage();
     }
-    if (!root.is_absolute() || identifier.empty() || once == watch) return usage();
+    if (!root.is_absolute() || identifier.empty() || once == watch || (providerSnapshotsOnly && !once)) return usage();
     std::signal(SIGINT, stop); std::signal(SIGTERM, stop);
     do {
-        const auto report = iiSocietyContainer::StorageMaintenance::runOnce(root, identifier);
+        const auto report = providerSnapshotsOnly
+            ? iiSocietyContainer::StorageMaintenance::runProviderSnapshotsOnce(root, identifier)
+            : iiSocietyContainer::StorageMaintenance::runOnce(root, identifier);
         output(report);
         if (once || !report.errors.empty()) return report.errors.empty() ? 0 : 1;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(interval);

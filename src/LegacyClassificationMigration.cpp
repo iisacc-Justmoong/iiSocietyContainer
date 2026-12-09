@@ -2,6 +2,7 @@
 #include "ExclusiveRename.h"
 #include "FileTreePaths.h"
 #include <FileCatalog.h>
+#include <DirectoryMetadataIndex.h>
 #include <ObjectSource.h>
 #include <SharedStorage.h>
 #include <StorageMap.h>
@@ -85,6 +86,9 @@ QStringList isolateLegacyClassifications(const SocietyDrive &drive, std::stop_to
     QString error; const auto storage = SharedStorage::open(drive.rootPath(), &error);
     if (!storage) throw std::runtime_error(error.toStdString());
     auto repository = storage->fileRepository({}, FileRepository::Access::ReadWrite, FileRepository::Intent::Background);
+    const auto containerRoot=nativePath(drive.rootPath());
+    const auto metadataIndex=containerRoot/".iisacc-file-provider"/"metadata-paths.sqlite3";
+    std::unique_ptr<iiFileProvider::DirectoryMetadataIndex> directoryOwner;
     const auto lockDirectory = QDir(drive.rootPath()).filePath(".society-sync");
     if (QFileInfo(lockDirectory).isSymLink() || !QDir().mkpath(lockDirectory))
         throw std::runtime_error("The Society operation directory is unavailable.");
@@ -112,6 +116,15 @@ QStringList isolateLegacyClassifications(const SocietyDrive &drive, std::stop_to
                 if (!entry.isFile() || !entry.fileName().endsWith(".iisacc.json", Qt::CaseInsensitive)) continue;
                 const auto source = entry.absoluteFilePath();
                 const auto asset = source.chopped(int(QStringLiteral(".iisacc.json").size()));
+                if (!directoryOwner) {
+                    std::error_code problem;const auto status=std::filesystem::symlink_status(metadataIndex,problem);
+                    if (problem && problem!=std::errc::no_such_file_or_directory) throw std::runtime_error(problem.message());
+                    if (std::filesystem::exists(status) || std::filesystem::is_symlink(status))
+                        directoryOwner=std::make_unique<iiFileProvider::DirectoryMetadataIndex>(
+                            containerRoot,iiFileProvider::DirectoryMetadataIndex::Access::ReadOnly);
+                }
+                if (directoryOwner && directoryOwner->contains(QDir(drive.rootPath()).relativeFilePath(asset).toUtf8().toStdString()))
+                    continue;
                 // The ordinary intake can first rebind an externally moved
                 // file by its verified native identity. Do not quarantine its
                 // old document before that identity reconciliation runs.

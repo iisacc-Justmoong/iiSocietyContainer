@@ -38,38 +38,14 @@ SDK 서비스는 GUI 모듈 없이 Qt Core로 사용할 수 있다. 기존 작�
 
 ## 모델 직접 복사 계약
 
-가져오기는 선택한 모델과 접근 가능한 부속 파일을 컨테이너의 `Models/`에 안전하게
-복사·게시하고, iiFileProvider Catalog에 실제 파일의 식별자와 메타데이터를 등록한다.
-가져온 모델의 내용을 관리 객체 데이터베이스에 다시 복사하거나 임시 스냅샷으로 만들지
-않는다. 백그라운드 수집도 새 모델을 동일하게 Catalog에만 등록한다. 기존에 보관된
-관리 객체와 불변 판본은 삭제하거나 바꾸지 않는다. 기존 객체가 있는 모델의 변경은
-이전 판본 계약을 유지하므로 그 객체의 내용 확정은 별도 저장 공간을 사용할 수 있다.
-`FileOperations`를 통한 단일 모델 파일의 복사·복제도 같은 직접 등록을 사용한다.
-휴지통에 있는 미확정 모델의 safetensors·GGUF·iildmodel 파일도 다음 전체 수집에서
-별도의 불변 원본으로 자동 복사하지 않는다.
-
-Catalog의 파일 키는 파일의 논리 식별자이며 파일명·경로·해시와 구별된다. 직접
-복사한 파일은 이 기기의 작업 사본이므로 별도 불변 원본, 확정 판본, 백업 또는
-원격 사본이 이미 존재한다고 표시하지 않는다. 내용 해시는 복사하는 동안 계산한
-작업 체크포인트로 유지하며 Catalog의 파일 상태와 내용 확정은 구별한다. 파일과
-부속 메타데이터는 이름 변경·카테고리 이동·휴지통 복원에서도 함께 취급한다.
-`fileTracking()`은 이 상태를 `resourceStatus: working-copy-only`와
-`contentRevisionStatus: uncommitted`로 보고하며 ObjectStore 키나 원본 해시를 꾸며내지
-않는다. Catalog 검색에는 모델이 포함되지만 확정 객체에만 존재하는 온톨로지 관계나
-작업 세션이 자동 생성되는 것은 아니다.
-휴지통에 남은 기존 모델의 Catalog 경로는 새 가져오기가 선점하지 않는다. 같은 이름의
-다른 파일은 사용 가능한 별도 이름과 식별자를 부여하며, 외부에서 기존 경로를 다른
-파일로 교체해 식별이 불확실해진 경우에는 임의로 합치지 않고 충돌을 반환한다.
-
-로컬 모델 가져오기는 `AssetObject`의 공통 계획으로 검증 가능한 `.iisacc.json`,
-공급자 미리보기, 인식된 모델 설명·미리보기 파일과 그 메타데이터를 함께 준비한다.
-준비된 주 모델 복사본을 재사용하고 모든 부속 파일을 준비한 다음 게시한다. 이름 또는 내부
-메타데이터가 이미 차지한 목적지는 피하며, 손상·리디렉션된 메타데이터는 원본을
-보존하고 오류로 반환한다. 게시 후 색인 실패는 파일을 삭제하지 않고 작업 오류와
-재시도 경로를 남긴다. 플랫폼 파일 공급자가 선택한 파일만 제공하고 형제 파일에 대한
-접근을 주지 않으면 제공받지 못한 부속 파일을 추정하거나 가져왔다고 표시하지 않는다.
-동시 가져오기, 일반 파일 복사·이동과 모델 분류 변경은 준비한 구성원을 실제 게시하는 짧은 구간만
-컨테이너 작업 잠금으로 조정한다. 대용량 원본과 부속 파일 복사 동안은 그 잠금을 잡지 않는다.
+가져오기는 선택한 모델과 접근 가능한 부속 파일을 컨테이너의 `Models/`에
+복사·게시한다. 새 모델의 메타데이터는 각 파일 옆에 두고 SQLite에는 그 주소만
+기록한다. 복사된 기존 분류의 설명 정보는 새 문서로 옮기되 복제본에 새 ID를 준다.
+모델 본문을 관리 객체 데이터베이스에 추가로 복제하지 않는다. 기존 레거시 객체와
+이력은 유지하며, 검증되지 않은 분류 소유권은 자동으로 병합하지 않는다.
+모델 종류 변경과 같은 볼륨의 이동은 본체와 부속 파일의 메타데이터를 함께 옮긴다.
+모델 해시는 현재 자동 `Files` 스캔의 대상이 아니며 명시적으로 요청할 때 계산한다.
+분류된 파일의 볼륨 간 휴지통 이동·복원은 아직 지원하지 않고 원본을 유지한다.
 
 여러 모델을 가져올 때 복사 완료와 게시 대기는 서로 다른 단계로 표시한다. 오래된
 빈 작업 잠금은 macOS·Windows 등에서 운영체제 잠금을 확인하는 공급자의 잠금 복구
@@ -83,7 +59,7 @@ Catalog의 파일 키는 파일의 논리 식별자이며 파일명·경로·해
 복사 종료 시 원본 경로의 수정 시각과 복사 바이트 수를 다시 비교한다. 파일 장치는
 `QFileDevice` 상속에 의존하지 않으며 공급자가 노출하는 파일명으로 상태를 조회한다.
 
-`ModelStore`는 Society 컨테이너 내부 `Models/`의 분류·목록·이동·이전 경로 해석을 담당한다. 다음 23개 유형은 논리적 분류 계약이다. `SocietyDrive::create()`와 재열기, `ModelStore::ensureLayout()`은 미사용 분류 폴더를 미리 생성하지 않는다. 실제 모델을 가져오거나 분류 이동할 때 필요한 유형 폴더만 생성한다. 기존 파일을 정리하려면 `ModelStore::organize()`를 호출한다. 컨테이너 UUID와 9개 최상위 영역, 시스템 파일 공급자의 `Files/` 공개 범위는 유지한다.
+`ModelStore`는 Society 컨테이너 내부 `Models/`의 분류·목록·이동·이전 경로 해석을 담당한다. 다음 23개 유형은 파일이 없어도 실제 디렉터리로 존재한다. 새 드라이브 생성과 `ModelStore::ensureLayout()`은 빠진 유형 폴더를 만들고, Society 데몬은 기존 컨테이너를 선택할 때 백그라운드 모델 정리 작업에서 이를 보완한다. 읽기용 `SocietyDrive::open()`은 이 폴더를 직접 만들지 않는다. 기존 파일을 정리하려면 `ModelStore::organize()`를 호출한다. 컨테이너 UUID와 9개 최상위 영역, 시스템 파일 공급자의 `Files/` 공개 범위는 유지한다.
 
 `SharedStorage::models()` lists `.safetensors`, legacy `.safetensor` and `.gguf` files, case-insensitively, and reports GGUF as its own format. ONNX files are excluded from model candidates. The same rules apply to local and synchronized catalogs; existing files and legacy references are preserved. This is a filename-based inventory, not proof of valid weights or executable architecture. Directory packages containing `model_index.json` retain their existing contract.
 
@@ -118,7 +94,7 @@ Models/
 
 `ModelType.h`의 `allModelTypes()`, `modelTypeName()`, `modelTypeFromName()`이 이 목록의 공통 계약이다. 열거형 `ControlNet`의 실제 디렉터리 표기는 이미지와 같은 `Controlnet`이다.
 
-기존 분류 디렉터리의 충돌 검사는 내부 `ModelLayout`에 모아 `SocietyDrive`와 `ModelStore`가 공유한다. `ModelStore::categoryPath(type)`는 모델 발행 전에 요청한 유형 한 개만 준비하며, `place()`는 선택된 목적 경로의 부모만 생성한다. `ModelStore`가 드라이브 식별·준비 상태에 의존하며 `SocietyDrive`는 관리 객체를 참조하지 않는다. 이미 존재하는 모델·부속 파일·사용자 디렉터리는 유지하며, 기존 빈 분류 폴더를 SDK가 자동 삭제하지 않는다.
+기존 분류 디렉터리의 충돌 검사는 내부 `ModelLayout`에 모아 `SocietyDrive`와 `ModelStore`가 공유한다. `ModelStore::categoryPath(type)`도 요청한 유형을 안전하게 준비한다. 전체 보완 전 동명 파일·심볼릭 링크·junction의 충돌을 검사하며, 충돌이 있으면 이를 덮어쓰지 않고 오류를 반환한다. 이미 존재하는 모델·부속 파일·사용자 디렉터리는 유지하며, 기존 빈 분류 폴더를 SDK가 자동 삭제하지 않는다.
 
 ## 관리 API
 
@@ -141,7 +117,7 @@ if (auto models = ModelStore::open(containerPath, &error)) {
 }
 ```
 
-- `ensureLayout()`은 기존 유형 경로를 검증하며 미사용 유형 폴더를 생성하지 않는다. 동명 파일·리디렉션 충돌은 오류로 반환한다.
+- `ensureLayout()`은 기존 유형 경로를 검증하고 빠진 23개 유형 폴더를 생성한다. 반복 호출은 안전하며, 동명 파일·리디렉션 충돌과 취소는 오류로 반환한다.
 - `categoryPath(type)`는 요청한 유형 디렉터리만 잠금 아래 생성하여 가져오기 목적 경로를 반환한다. 드라이브 변경·경로 충돌은 오류로 반환한다.
 - `entries()`와 독립 `scanDirectory()`는 읽기 전용이다. 항목에는 파일명, 절대/상대 경로, 저장 형식, 패키지 종류, 분류 근거가 있다. `ModelClassifier::classify()`로 파일 하나의 판정도 조회할 수 있다.
 - 0.11.1의 `ModelClassifier::metadata(path)`는 safetensors 헤더의 메타데이터와 `tensor_dtypes`, GGUF의 `general.architecture`·`general.name`·`general.file_type`, 패키지 설정과 모델 부속 JSON을 반환한다. 파일 헤더는 최대 16 MiB, JSON은 최대 1 MiB이며 텐서를 로드하거나 레거시 가중치를 역직렬화하지 않는다. 패키지의 `society.model.json` 또는 파일의 `.model.json`에서 `society.modality`를 `image`, `video`, `audio`, `language`로 명시할 수 있다. 이 표시는 기존 23개 저장 유형과 독립적이다. `model_store` 테스트가 정상 헤더·패키지·GGUF·부속 메타데이터·손상 및 링크 입력을 검증한다.
@@ -158,15 +134,13 @@ if (auto models = ModelStore::open(containerPath, &error)) {
 
 Anima는 Cosmos 계열의 `blocks.0.mlp.layer1.weight`, `llm_adapter.blocks.0.cross_attn.q_proj.weight`, `x_embedder.proj.1.weight`, `final_layer.linear.weight`를 같은 네임스페이스에서 찾고 행렬 차원의 호환성을 확인하여 **Checkpoint**로 분류한다. `net.`, `model.diffusion_model.`, 중첩된 `model.diffusion_model.net.` 접두사와 접두사가 없는 파일을 처리한다. 텍스트 인코더·VAE를 따로 보관하는 원본 및 파생 체크포인트도 대상이며, 구성요소가 합쳐진 파일은 포함된 언어 모델 때문에 LLM으로 판정하지 않는다. 어댑터 텐서만 있는 Anima LoRA는 LoRA로 유지한다. [공식 Anima 구성](https://huggingface.co/circlestone-labs/Anima)과 [ComfyUI의 모델 구조 판별](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/model_detection.py)을 대조하였다.
 
-| 입력 | 판정 근거 |
-| --- | --- |
-|안전 텐서| JSON 헤더의 모델 유형·네트워크 메타데이터와 텐서 키. Checkpoint, LoRA, LyCORIS, DoRA, Controlnet, Motion, Embedding, VAE, Upscaler, UNet, Text Encoder, CLIP Vision, CLIP, LLM, VLM의 알려진 구조 |
-| Diffusers/Transformers/PEFT 폴더 | `model_index.json`, `config.json`과 가중치, `adapter_config.json`. 설정의 아키텍처·모델 유형·`use_dora` 등. 폴더 전체를 하나의 모델로 이동 |
-| GGUF v2/v3 | `general.architecture`, CLIP 텍스트·비전 플래그. 알려진 언어·멀티모달·확산·인코더 구조 |
-| JSON | ComfyUI 노드/링크 또는 API 그래프, OpenPose 키포인트, workflow/steps 구조 |
-| 텍스트 | README를 제외한 비어 있지 않은 `.txt`/`.wildcards` 목록 → Wildcards |
-| 명시적 메타데이터 | 23개 유형 전체 지원. 구조만으로 판정하기 어려운 Hypernetwork, Aesthetic Gradient 등에도 사용 |
-| `.ckpt`/`.pt`/`.pth`/`.bin` 등 | 이름·확장자만으로 판정하지 않는다. 설정·메타데이터가 없으면 Other |
+- 입력: 안전 텐서; 판정 근거: JSON 헤더의 모델 유형·네트워크 메타데이터와 텐서 키. Checkpoint, LoRA, LyCORIS, DoRA, Controlnet, Motion, Embedding, VAE, Upscaler, UNet, Text Encoder, CLIP Vision, CLIP, LLM, VLM의 알려진 구조
+- 입력: Diffusers/Transformers/PEFT 폴더; 판정 근거: `model_index.json`, `config.json`과 가중치, `adapter_config.json`. 설정의 아키텍처·모델 유형·`use_dora` 등. 폴더 전체를 하나의 모델로 이동
+- 입력: GGUF v2/v3; 판정 근거: `general.architecture`, CLIP 텍스트·비전 플래그. 알려진 언어·멀티모달·확산·인코더 구조
+- 입력: JSON; 판정 근거: ComfyUI 노드/링크 또는 API 그래프, OpenPose 키포인트, workflow/steps 구조
+- 입력: 텍스트; 판정 근거: README를 제외한 비어 있지 않은 `.txt`/`.wildcards` 목록 → Wildcards
+- 입력: 명시적 메타데이터; 판정 근거: 23개 유형 전체 지원. 구조만으로 판정하기 어려운 Hypernetwork, Aesthetic Gradient 등에도 사용
+- 입력: `.ckpt`/`.pt`/`.pth`/`.bin` 등; 판정 근거: 이름·확장자만으로 판정하지 않는다. 설정·메타데이터가 없으면 Other
 
 명시적 유형은 `society.model_type`, `modelspec.type`, `modelType`, `type` 또는 Civitai 형식의 `model.type` 값으로 지정한다. Safetensors의 `__metadata__` 또는 `<파일명>.model.json`, `<확장자 없는 이름>.model.json`, 동일 규칙의 `.civitai.info`에서 읽는다. 예: `model.safetensors.model.json`에 `{"type":"Hypernetwork"}`를 기록한 뒤 다시 정리한다.
 
@@ -259,3 +233,44 @@ Krea2 가져오기는 검증된 텐서 시그니처(`txtfusion.projector.weight`
 일반 로컬 원본 패키지와 명시적으로 선언된 로컬 호스트에서는 실제 모델 유형 폴더의 얕은 파일 메타데이터를 동기화 카탈로그와 병합한다. 호스트 등록이나 `.society-sync/primary.json` 생성 전에도 사용자가 넣은 체크포인트와 LoRA가 즉시 나타나며, 다중 기가바이트 파일의 동기화 체크섬을 기다리지 않는다. 이 조회는 텐서 내용이나 패키지 내부를 읽지 않으며 카탈로그·호스트 메타데이터나 다운로드 요청을 생성하지 않는다. 복제 식별 정보를 가진 패키지는 초기 복제 완료 전후 모두 카탈로그 전용으로 조회하므로, 빈 카탈로그의 미색인 로컬 잔여 파일은 표시하지 않는다. 변경되지 않은 스냅샷은 모델/로딩 재설정 신호를 발생시키지 않는다.
 
 `shared_storage`의 `originalModelFilesRemainVisibleWithAPartialCatalogAndNoRegisteredHost`는 디렉터리만 색인된 카탈로그에서도 실제 체크포인트 2개와 LoRA 6개를 UI와 공통 모델 조회에서 표시하고 원본 바이트 및 메타데이터를 보존함을 검사한다. `replicaCatalogDoesNotExposeUnindexedLocalModels`는 미완성·완료된 실제 복제본에서 빈 카탈로그가 잔여 모델을 노출하지 않음을 검사한다.
+
+## 앱 기본 모델 캐시
+
+iiSocietyContainer는 앱별 기본 모델의 선택과 재생성 가능한 준비 결과를
+컨테이너의 비공개 런타임에 보관한다. 모델 원본과 자원 식별자, 내용 판본은
+캐시와 별개다. 같은 내용의 자원이더라도 선택 레코드는 앱과 자원 참조를
+따로 기록한다. 캐시가 존재한다는 사실은 원본의 소유권, 백업 또는 다른
+기기의 가용성을 뜻하지 않는다.
+
+캐시 키는 앱이 지정한 자원 참조, 준비 결과의 버전과 카탈로그 항목을 함께
+포함한다. 선택은 원자적으로 기록하며, 앱과 컨테이너가 다르면 읽지 않는다.
+캐시 준비는 호출자가 제공하는 변환기와 검증기를 사용한다. 기존 결과가
+검증되면 다시 만들지 않고, 새 결과는 같은 파일시스템의 전용 임시 디렉터리에
+준비해 검증과 취소·컨테이너 신원 검사를 마친 다음 덮어쓰기 없이 게시한다.
+충돌하거나 손상된 기존 항목은 지우거나 유효한 것으로 취급하지 않는다.
+
+이전 Society 에이전트가 사용한 `agent/models` 카탈로그는 계속 사용할 수
+있다. 기본 모델 선택 기록은 `.society-runtime/cache/model-cache-v1/`에 둔다.
+이 레이아웃은 모델 전체를 메모리에 고정하지 않는다. 준비·검증은 호출자의
+백그라운드 작업으로 실행하며, 같은 디스크에 있는 캐시가 항상 더 빠른 장치를
+의미하지 않는다. 모델 해석·실행과 실행 시 무결성 검사는 추론 SDK의 책임이다.
+기존 항목의 자동 삭제나 저장 공간 한도는 제공하지 않으며, 원본 파일과
+사용자가 추가한 카탈로그 항목은 정리하지 않는다.
+
+`ModelCache`는 Qt 없이 사용할 수 있는 C++23 API다. 호출자는 이미 검증한
+컨테이너의 경로와 식별자, 앱 ID, 런타임 내부 카탈로그 상대 경로 및
+컨테이너 신원·준비 상태를 다시 확인하는 콜백을 전달한다. `select()`와
+`primary()`는 앱의 기본 선택을 기록·조회하고 `ensure()`는 준비와 검증을
+통해 결과 경로와 캐시 적중 여부를 반환한다. 준비 함수는 중단 토큰을
+주기적으로 확인해야 한다. 동시에 같은 항목을 준비하면 먼저 게시된 유효한
+결과를 사용하고 나머지 임시 결과만 정리한다.
+
+Qt 어댑터를 포함해 설치한 경우 `iiSocietyContainerDriveTool`은
+`model-cache-primary`, `model-cache-select`, `model-cache-catalog`을 제공한다.
+설치된 `share/iiSocietyContainer/python/model_cache.py`의 `ModelCache`와
+`PrimaryModel`은 이 명령을 통해 선택을 조회·변경한다. 변환 콜백과 검증기는
+C++ API의 책임이며 Python 선택 API가 모델을 실행하지는 않는다.
+
+CMake 패키지의 `iiSocietyContainer_HAS_MODEL_CACHE`는 이 API를 포함한
+SDK인지 확인하는 기능 플래그다. 해당 API를 사용하는 앱은 같은 빌드의
+헤더와 라이브러리를 함께 사용해야 한다.

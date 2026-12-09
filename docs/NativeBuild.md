@@ -9,7 +9,7 @@ C++23 컴포넌트다. 각 호출자가 자신의 샌드박스 경로를 제공�
 컨테이너 경로와 식별자를 반환하고, `migrate(container, destination)`는 복사·기존
 파일·충돌 수를 반환한다. 대상은 미리 유효성을 확인한 Society 컨테이너여야 하며,
 원본은 삭제하지 않는다. 네이티브 오류는 `MobileStorageError`로 전달한다. 모바일 앱은
-이 도구를 실행하지 않고 정적 C++ API를 직접 링크한다.
+이 도구를 실행하지 않고 정적 C++ API를 직접 링크한다. 소스 트리의 독립 `MobileStorage` CMake 타깃도 `#include <iiSocietyContainer>`와 모바일 API 선택 정의를 소비자에게 제공한다.
 
 `FileTree` and `Maintenance` are C++23 components. They use the native
 iiFileProvider API, SQLite, temporary leases, and platform APIs. They do not discover,
@@ -45,3 +45,14 @@ that only need clipboard/native sharing actions request `COMPONENTS Sharing`
 and link `iiSocietyContainer::Sharing`. It uses Qt Gui and Concurrent but does
 not import QML or Qt Quick. `Gui` retains the asynchronous image provider,
 dashboard adapters, and application/window integration, and links Sharing.
+
+Qt를 끈 네이티브 전용 설치는 문서·라이선스와 네이티브 라이브러리를 설치하며
+데스크톱 Society 앱 번들을 요구하거나 대체하지 않는다. 설치 회귀 검사는 빌드
+디렉터리 아래의 별도 접두어에서 이 계약과 문서 원본의 일치를 검사한다.
+
+---
+수정: Codex (GPT-6) · 2026-12-09 23:38 KST · 네이티브 전용 설치와 문서 보존 계약 추가
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-09T23:38:00+09:00 | 네이티브 전용 설치와 문서 보존 계약 추가.

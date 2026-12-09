@@ -5,6 +5,7 @@
 #include <FileOperations.h>
 #include <SharedStorage.h>
 #include <FileCatalog.h>
+#include <DirectoryMetadataIndex.h>
 #include <ObjectSource.h>
 #include <iiFileProviderDevice.h>
 #include <iiFileProviderNativeDevice.h>
@@ -30,6 +31,26 @@ QString previewPath(const QString &asset) {
     return QString::fromStdU16String(iiFileProvider::native::Presentation::companionPath(native(asset)).u16string());
 }
 bool present(const QFileInfo &info) { return info.exists() || info.isSymLink() || info.isJunction(); }
+/// Directory-owned metadata is moved by its path index, not as a legacy
+/// private classification companion. Check the owner before omitting it.
+bool directoryOwns(const QString &asset) {
+    const auto drive = FileOperations::containingDrive(asset);
+    if (!drive) return false;
+    const auto root = native(drive->rootPath());
+    const auto indexPath = root / ".iisacc-file-provider" / "metadata-paths.sqlite3";
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(indexPath, error);
+    if (error && error != std::errc::no_such_file_or_directory) throw std::runtime_error(error.message());
+    if (!std::filesystem::exists(status) && !std::filesystem::is_symlink(status)) return false;
+    iiFileProvider::DirectoryMetadataIndex index(root, iiFileProvider::DirectoryMetadataIndex::Access::ReadOnly);
+    // Qt may present macOS filenames in composed form while the path index
+    // records the actual native spelling. Resolve the direct entry first.
+    const auto value = nativePath(asset).lexically_relative(root).generic_u8string();
+    const std::string address(reinterpret_cast<const char *>(value.data()), value.size());
+    if (!index.contains(address)) return false;
+    if (!index.read(address)) throw std::runtime_error("The directory metadata is unavailable.");
+    return true;
+}
 // Empty means the asset is outside a Society container. No public asset
 // directory is used to hold private classification documents.
 QString privateClassificationPath(const QString &asset, bool createParent, QString *error) {
@@ -152,12 +173,18 @@ bool appendAssetCompanions(const QString &source, const QString &destination,
     const QFileInfo asset(source);
     const auto privateSource = privateClassificationPath(source, false, error);
     const auto legacySource = source + ".iisacc.json";
+    bool directoryOwned = false;
+    try { directoryOwned = directoryOwns(source); }
+    catch (const std::exception &e) { fail(error, QString::fromUtf8(e.what())); return false; }
+    if (directoryOwned && !privateSource.isEmpty() && present(QFileInfo(privateSource))) {
+        fail(error, QStringLiteral("Multiple classification owners require reconciliation.")); return false;
+    }
     if (!privateSource.isEmpty() && present(QFileInfo(privateSource)) && present(QFileInfo(legacySource))) {
         fail(error, QStringLiteral("Both private and legacy classifications exist; resolve the conflict before moving this asset."));
         return false;
     }
     const auto metadata = !privateSource.isEmpty() && present(QFileInfo(privateSource)) ? privateSource : legacySource;
-    if (present(QFileInfo(metadata))) {
+    if (!directoryOwned && present(QFileInfo(metadata))) {
         const QFileInfo info(metadata);
         if (!info.isFile() || info.isSymLink() || info.isJunction()
             || (!asset.isFile() && !(asset.isDir() && asset.suffix().compare("iiproject", Qt::CaseInsensitive) == 0))) {
@@ -230,7 +257,9 @@ QString AssetObject::publishImport(iiFileProvider::TemporaryFile &payload, const
                                    const QString &directory, const QString &name,
                                    const std::shared_ptr<std::atomic_bool> &cancelled, QString *error,
                                    ImportFailure *failure, const std::function<void()> &waiting,
-                                   const std::function<bool(const QString &)> &catalogReserved) {
+                                   const std::function<bool(const QString &)> &catalogReserved,
+                                   QList<QPair<QString,QString>> *publishedMembers) {
+    if (publishedMembers) publishedMembers->clear();
     if (failure) *failure = ImportFailure::None;
     struct Stage {
         QString destination;
@@ -397,6 +426,7 @@ QString AssetObject::publishImport(iiFileProvider::TemporaryFile &payload, const
         if (!stopped() && payload.rename(candidate)) {
             for (auto &stage : stages) stage.file->setAutoRemove(false);
             payload.setAutoRemove(false);
+            if (publishedMembers) *publishedMembers=group.members;
             return candidate;
         }
         retry = !stopped() && occupied(candidate);

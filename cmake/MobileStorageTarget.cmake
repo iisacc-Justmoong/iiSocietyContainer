@@ -20,8 +20,11 @@ function(iisociety_add_mobile_storage)
     endif()
     target_compile_features(iiSocietyContainerMobileStorage PUBLIC cxx_std_23)
     target_compile_definitions(iiSocietyContainerMobileStorage PRIVATE IISOCIETYCONTAINER_FILETREE_BUILD)
+    # The standalone target must expose the same module entry point as the SDK export.
+    target_compile_definitions(iiSocietyContainerMobileStorage INTERFACE IISDK_IMPORT_IISOCIETYCONTAINER_MOBILE=1)
     target_include_directories(iiSocietyContainerMobileStorage PUBLIC
         "$<BUILD_INTERFACE:${_iisociety_root}/src/Storage>"
+        "$<BUILD_INTERFACE:${_iisociety_root}/src/ModuleImports>"
         "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
         PRIVATE "${_iisociety_root}")
     target_link_libraries(iiSocietyContainerMobileStorage PUBLIC iiFileProvider::Native iiJson::iiJson)

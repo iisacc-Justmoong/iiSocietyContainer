@@ -101,10 +101,10 @@ QJsonArray sectionDefinitions(bool legacy = false)
 
 } // namespace
 
-SocietyDrive::SocietyDrive(QString root, QString identifier)
+SocietyDrive::SocietyDrive(QString root, QString identifier, bool monitor)
     : m_rootPath(std::move(root)), m_identifier(std::move(identifier))
 {
-    StorageMaintenance::monitor(detail::nativePath(m_rootPath), m_identifier.toStdString());
+    if (monitor) StorageMaintenance::monitor(detail::nativePath(m_rootPath), m_identifier.toStdString());
 }
 std::optional<SocietyDrive> SocietyDrive::createLogical(const QString &directoryPath, const QString &ownerApplication, QString *error) {
     const auto prepared = LogicalDisk::prepare(detail::nativePath(directoryPath), ownerApplication.toStdString());
@@ -188,10 +188,16 @@ std::optional<SocietyDrive> SocietyDrive::create(const QString& directoryPath, Q
         if (!modelsLock.tryLock(5000)) {
             setError(error, QStringLiteral("Another process is organizing Models.")); return {};
         }
-        if (!drive->isReady() || !detail::validateModelLayout(modelsRoot, error)) return {};
+        if (!drive->isReady() || !detail::ensureModelLayout(modelsRoot, error)) return {};
         return drive;
     }
 
+    const QString spaceRoot = root.filePath(QStringLiteral("Space"));
+    const QFileInfo spaceInfo(spaceRoot);
+    if ((spaceInfo.exists() || spaceInfo.isSymLink() || spaceInfo.isJunction()) && !isDirectDirectory(spaceRoot)) {
+        setError(error, QStringLiteral("The Space directory conflicts with an existing entry: %1").arg(spaceRoot));
+        return {};
+    }
     for (const auto section : allStoreSections()) {
         const QString path = sectionRoot(root.path(), section);
         if (path.isEmpty()) { setError(error, "The Society Files volume is unavailable."); return {}; }
@@ -222,7 +228,13 @@ std::optional<SocietyDrive> SocietyDrive::create(const QString& directoryPath, Q
             createdDirectories.append(path);
         }
     }
-    if (!detail::validateModelLayout(modelsRoot, error)) { rollback(); return {}; }
+    if (!QFileInfo::exists(spaceRoot)) {
+        if (!iiFileProvider::Directory().mkdir(spaceRoot)) {
+            rollback(); setError(error, QStringLiteral("The Space directory could not be created: %1").arg(spaceRoot)); return {};
+        }
+        createdDirectories.append(spaceRoot);
+    }
+    if (!detail::ensureModelLayout(modelsRoot, error, {}, &createdDirectories)) { rollback(); return {}; }
     if (!detail::migratePhotosLayout(root.path(), error, filesRoot)) { rollback(); return {}; }
 
     const QString identifier = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -245,6 +257,16 @@ std::optional<SocietyDrive> SocietyDrive::create(const QString& directoryPath, Q
 }
 
 std::optional<SocietyDrive> SocietyDrive::open(const QString& directoryPath, QString* error)
+{
+    return openImpl(directoryPath, error, true);
+}
+
+std::optional<SocietyDrive> SocietyDrive::inspect(const QString& directoryPath, QString* error)
+{
+    return openImpl(directoryPath, error, false);
+}
+
+std::optional<SocietyDrive> SocietyDrive::openImpl(const QString& directoryPath, QString* error, bool allowChanges)
 {
     setError(error, {});
     if (const auto locationError = sourceLocationError(directoryPath); !locationError.isEmpty()) {
@@ -297,13 +319,16 @@ std::optional<SocietyDrive> SocietyDrive::open(const QString& directoryPath, QSt
     }
     const bool legacyFiles = !data.contains("filesLayoutVersion") && data.value("replicaReady") != QJsonValue(false);
     if (legacyPhotos || legacyFiles) {
+        if (!allowChanges) {
+            setError(error, QStringLiteral("The Society drive requires an explicit layout upgrade.")); return {};
+        }
         iiFileProvider::LockFile layoutLock(root.filePath(".society-layout.lock"));
         if (!layoutLock.tryLock(5000)) {
             setError(error, QStringLiteral("Another process is upgrading the Society layout.")); return {};
         }
         if (!input.open(QIODevice::ReadOnly)) { setError(error, input.errorString()); return {}; }
         const auto current = input.readAll(); input.close();
-        if (current != manifestBytes) { layoutLock.unlock(); return open(directoryPath, error); }
+        if (current != manifestBytes) { layoutLock.unlock(); return openImpl(directoryPath, error, true); }
         if (legacyPhotos) {
             if (!detail::migratePhotosLayout(root.path(), error, sectionRoot(root.path(), StoreSection::Files))) return {};
             data.insert("sections", sectionDefinitions());
@@ -315,7 +340,7 @@ std::optional<SocietyDrive> SocietyDrive::open(const QString& directoryPath, QSt
         const auto bytes = QJsonDocument(data).toJson();
         if (!replaceManifest(manifest.filePath(), bytes, error)) return {};
     }
-    return SocietyDrive(root.path(), identifier);
+    return SocietyDrive(root.path(), identifier, allowChanges);
 }
 
 std::optional<SocietyDrive> SocietyDrive::adoptReplicaIdentity(
@@ -393,7 +418,7 @@ QString SocietyDrive::rootPath() const { return m_rootPath; }
 
 bool SocietyDrive::isValid() const
 {
-    const auto current = open(m_rootPath);
+    const auto current = inspect(m_rootPath);
     return current && current->rootPath() == m_rootPath && current->identifier() == m_identifier;
 }
 

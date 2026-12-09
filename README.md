@@ -84,11 +84,10 @@ macOS re-invokes `register` with the existing original, updating the display nam
 
 Version 0.14.0 libraries using C++23 and Qt 6.8.3 Core (desktop·Android dynamic, iOS static) are. `DiskImage` creates a separate APFS disk image at the archive location and mounts it. The existing directory-based API is a low-level compatibility API for the logical layout. `SocietyDrive` consists of a persistent drive ID and 9 areas. macOS · iOS File Provider, Windows Dokan, Linux FUSE, Android DocumentsProvider provide the contents of `Files/` to the system drive root. Society and iisacc app use internal 9 areas, and other Android apps use the same signed URI and Helper file system API.
 
-`Models/` retains a 23-type logical taxonomy without precreating unused folders.
-New and reopened drives leave empty Models directories empty; `ensureLayout()`
-validates existing categories. A writer's `categoryPath(type)` prepares only the
-requested category, and model placement creates only its selected destination
-parents. Existing models, companions, folders, UUIDs, and the nine-section
+`Models/` contains all 23 model type directories, including empty types, on a
+new drive. `ensureLayout()` creates missing categories on existing drives, and
+Society's background model worker invokes it when a container is selected.
+Read-only `open()` does not create folders. Existing models, companions, folders, UUIDs, and the nine-section
 contract remain intact. `ModelStore` is responsible for listing,
 auto-classification, manual type modification, and path interpretation, while
 `ModelClassifier` reads limited metadata. 0.11.1's `metadata()` queries the
@@ -137,11 +136,9 @@ const auto outside = container.classifyPath(QStringLiteral("../OtherLibrary"));
 
 Relative paths passed to `classifyPath()` are interpreted based on the root of this space. The judgment results are as follows.
 
-|Result|Meaning|
-| --- | --- |
-| `PathKind::Root` |The specified SocietyContainer directory itself|
-| `PathKind::Entry` |A file or directory that actually exists under the root|
-| `PathKind::Outside` |External paths, non-existent items, invalid input, or invalid containers|
+- Result: `PathKind::Root`; Meaning: The specified SocietyContainer directory itself
+- Result: `PathKind::Entry`; Meaning: A file or directory that actually exists under the root
+- Result: `PathKind::Outside`; Meaning: External paths, non-existent items, invalid input, or invalid containers
 
 `.` is the root and an empty string is invalid input. Symbolic links are judged based on the actual target path. Links pointing from inside to outside are `Outside`, and links pointing from outside to inside items are `Entry`. Paths that go beyond the root with `..` and side directories with only the same prefix like `MyLibrary-backup` are also `Outside`. If the root itself is specified as a link, it is fixed to the initial target directory, and changing the original link to another location does not change the space's root.
 
@@ -155,16 +152,14 @@ Existing `iiSocietyContainer::helloWorld()` continues to return `Hello world!` f
 
 `iiSocietyContainer::StoreSection` enum clearly distinguishes domains. The domain's unique identifier is the enum value, and the string returned by `storeSectionName()` is the display name. The domain list is fixed in the following order.
 
-|identifier|display name|
-| --- | --- |
-| `StoreSection::AssetLibrary` | Asset Library |
-| `StoreSection::Deleted` | Deleted |
-| `StoreSection::Files` | Files |
-| `StoreSection::Forked` | Forked |
-| `StoreSection::GenerationHistory` | Generation History |
-| `StoreSection::Models` | Models |
-| `StoreSection::Published` | Published |
-| `StoreSection::ThinkingSpace` | Thinking Space |
+- identifier: `StoreSection::AssetLibrary`; display name: Asset Library
+- identifier: `StoreSection::Deleted`; display name: Deleted
+- identifier: `StoreSection::Files`; display name: Files
+- identifier: `StoreSection::Forked`; display name: Forked
+- identifier: `StoreSection::GenerationHistory`; display name: Generation History
+- identifier: `StoreSection::Models`; display name: Models
+- identifier: `StoreSection::Published`; display name: Published
+- identifier: `StoreSection::ThinkingSpace`; display name: Thinking Space
 
 ```cpp
 using iiSocietyContainer::StoreSection;
@@ -358,10 +353,6 @@ The copyright notice is `Copyright (c) 2026 iisacc`. Attribution for this
 distribution is in [NOTICE](NOTICE). The Korean statement of the same policy
 is [docs/License.md](docs/License.md).
 
-Every iiSDK module under SDK is Apache-2.0. iisacc products under Product
-are licensed under the GNU Affero General Public License
-(AGPL-3.0-or-later).
-
 Third-party and vendored code, libraries, fonts, tools, and model weights
 keep their original licenses. External libraries, including Qt, keep the
 license of the installation or notice that accompanies them.
@@ -433,3 +424,12 @@ layout is preserved; see [Container Aliases](docs/ContainerAliases.md).
 - Human documentation: [documentation index](docs/README.md).
 - Structured agent documentation: [agent index](docs/agent-index.json).
 <!-- workspace-docs:readme:end -->
+
+Space sessions and their idea graphs are persisted by the Qt-free `SpaceStore` in the container’s `Space/` directory. See [Space storage](docs/Space.md) for the API, provenance and migration boundaries.
+
+---
+수정: Codex (GPT-6) · 2026-12-09 23:37 KST · 모듈 라이선스 범위와 문서 연결 정리
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-09T23:37:00+09:00 | 모듈 라이선스 범위와 문서 연결 정리.

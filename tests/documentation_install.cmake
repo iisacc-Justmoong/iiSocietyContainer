@@ -2,7 +2,12 @@ if(NOT DEFINED SOURCE_DIR OR NOT DEFINED BUILD_DIR OR NOT DEFINED DATA_DIR)
     message(FATAL_ERROR "SOURCE_DIR, BUILD_DIR and DATA_DIR are required")
 endif()
 set(_prefix "${BUILD_DIR}/documentation-install-test")
-execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD_DIR}" --prefix "${_prefix}" --component Documentation
+set(_component_args --component Documentation)
+if(NATIVE_ONLY)
+    # A full native-only install must not expect the optional desktop bundle.
+    set(_component_args)
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD_DIR}" --prefix "${_prefix}" ${_component_args}
     RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _error)
 if(NOT _result EQUAL 0)
     message(FATAL_ERROR "Documentation installation failed: ${_output}\n${_error}")
@@ -12,6 +17,10 @@ set(_pairs
     "LICENSE|LICENSE"
     "NOTICE|NOTICE"
     "docs/License.md|docs/License.md")
+if(NATIVE_ONLY)
+    set(_pairs "README.md|README.md" "LICENSE|LICENSE" "NOTICE|NOTICE"
+        "docs/License.md|docs/License.md" "docs/Models.md|docs/Models.md" "docs/Space.md|docs/Space.md")
+endif()
 foreach(_pair IN LISTS _pairs)
     string(REPLACE "|" ";" _parts "${_pair}")
     list(GET _parts 0 _relative)
@@ -26,4 +35,8 @@ foreach(_pair IN LISTS _pairs)
         message(FATAL_ERROR "The installed ${_relative} differs from the maintained source")
     endif()
 endforeach()
-message(STATUS "Installed FileLoading guide, LICENSE, NOTICE, and Korean license statement match the maintained files")
+file(READ "${SOURCE_DIR}/NOTICE" _notice)
+if(_notice MATCHES "AGPL-3.0-or-later" OR _notice MATCHES "Every iiSDK module")
+    message(FATAL_ERROR "A module notice must not assign a blanket license to other products or SDKs")
+endif()
+message(STATUS "Installed documentation and license files match their maintained sources")

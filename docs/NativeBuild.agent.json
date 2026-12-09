@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/NativeBuild.md",
-    "sha256": "1fc83cb454df4e1bb780d7b9d24101d85063c846c2f25b9ceee1049f788cd0a7",
-    "bytes": 2812,
-    "line_count": 47,
+    "sha256": "e42e7d09320e4ab0bad8afdb0f5531b301b88c5ff0295bb81bdcf359b44e637d",
+    "bytes": 3525,
+    "line_count": 58,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -43,7 +43,7 @@
       "kind": "paragraph",
       "start_line": 3,
       "end_line": 12,
-      "raw": "`MobileStorage`는 Qt 없이 앱별 모바일 `.societycontainer`를 준비하는 정적\nC++23 컴포넌트다. 각 호출자가 자신의 샌드박스 경로를 제공한다. 공용 Society가\n준비된 후에는 충돌을 덮어쓰지 않는 검증된 복사로 내용을 이관하고 원본을 보존한다.\n공용 App Group 탐색은 실제 OS entitlement가 허용한 경로만 반환한다.\n데스크톱 Python API `mobile_storage.MobileStorage`는 같은 네이티브 구현의\n`iiSocietyContainerMobileStorageTool`을 호출한다. `prepare(absolute_app_directory)`는\n컨테이너 경로와 식별자를 반환하고, `migrate(container, destination)`는 복사·기존\n파일·충돌 수를 반환한다. 대상은 미리 유효성을 확인한 Society 컨테이너여야 하며,\n원본은 삭제하지 않는다. 네이티브 오류는 `MobileStorageError`로 전달한다. 모바일 앱은\n이 도구를 실행하지 않고 정적 C++ API를 직접 링크한다.\n"
+      "raw": "`MobileStorage`는 Qt 없이 앱별 모바일 `.societycontainer`를 준비하는 정적\nC++23 컴포넌트다. 각 호출자가 자신의 샌드박스 경로를 제공한다. 공용 Society가\n준비된 후에는 충돌을 덮어쓰지 않는 검증된 복사로 내용을 이관하고 원본을 보존한다.\n공용 App Group 탐색은 실제 OS entitlement가 허용한 경로만 반환한다.\n데스크톱 Python API `mobile_storage.MobileStorage`는 같은 네이티브 구현의\n`iiSocietyContainerMobileStorageTool`을 호출한다. `prepare(absolute_app_directory)`는\n컨테이너 경로와 식별자를 반환하고, `migrate(container, destination)`는 복사·기존\n파일·충돌 수를 반환한다. 대상은 미리 유효성을 확인한 Society 컨테이너여야 하며,\n원본은 삭제하지 않는다. 네이티브 오류는 `MobileStorageError`로 전달한다. 모바일 앱은\n이 도구를 실행하지 않고 정적 C++ API를 직접 링크한다. 소스 트리의 독립 `MobileStorage` CMake 타깃도 `#include <iiSocietyContainer>`와 모바일 API 선택 정의를 소비자에게 제공한다.\n"
     },
     {
       "id": "b000004",
@@ -131,6 +131,78 @@
       "start_line": 43,
       "end_line": 47,
       "raw": "The complete installation also separates `Sharing` from `Gui`. Applications\nthat only need clipboard/native sharing actions request `COMPONENTS Sharing`\nand link `iiSocietyContainer::Sharing`. It uses Qt Gui and Concurrent but does\nnot import QML or Qt Quick. `Gui` retains the asynchronous image provider,\ndashboard adapters, and application/window integration, and links Sharing.\n"
+    },
+    {
+      "id": "b000016",
+      "kind": "blank",
+      "start_line": 48,
+      "end_line": 48,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 49,
+      "end_line": 51,
+      "raw": "Qt를 끈 네이티브 전용 설치는 문서·라이선스와 네이티브 라이브러리를 설치하며\n데스크톱 Society 앱 번들을 요구하거나 대체하지 않는다. 설치 회귀 검사는 빌드\n디렉터리 아래의 별도 접두어에서 이 계약과 문서 원본의 일치를 검사한다.\n",
+      "id": "b000017"
+    },
+    {
+      "id": "b000018",
+      "kind": "blank",
+      "start_line": 52,
+      "end_line": 52,
+      "raw": "\n"
+    },
+    {
+      "kind": "thematic_break",
+      "start_line": 53,
+      "end_line": 53,
+      "raw": "---\n",
+      "id": "b000019"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 54,
+      "end_line": 54,
+      "raw": "수정: Codex (GPT-6) · 2026-12-09 23:38 KST · 네이티브 전용 설치와 문서 보존 계약 추가\n",
+      "id": "b000020"
+    },
+    {
+      "id": "b000021",
+      "kind": "blank",
+      "start_line": 55,
+      "end_line": 55,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 56,
+      "end_line": 56,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "id": "b000022"
+    },
+    {
+      "id": "b000023",
+      "kind": "blank",
+      "start_line": 57,
+      "end_line": 57,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 58,
+      "end_line": 58,
+      "raw": "- 변경: Codex | 2026-12-09T23:38:00+09:00 | 네이티브 전용 설치와 문서 보존 계약 추가.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-09T23:38:00+09:00 | 네이티브 전용 설치와 문서 보존 계약 추가.",
+          "checked": null
+        }
+      ],
+      "id": "b000024"
     }
   ],
   "outline": [
@@ -141,10 +213,25 @@
       "title": "Native storage components",
       "anchor": "native-storage-components",
       "start_line": 1
+    },
+    {
+      "block_id": "b000022",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 56
     }
   ],
   "indexes": {
     "directive_candidates": [
+      {
+        "block_id": "b000003",
+        "line": 5,
+        "text": "준비된 후에는 충돌을 덮어쓰지 않는 검증된 복사로 내용을 이관하고 원본을 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
       {
         "block_id": "b000003",
         "line": 11,
@@ -172,6 +259,20 @@
         "text": "maintenance preservation against isolated fixtures. It never operates on the",
         "basis": "lexical_match",
         "context": "paragraph"
+      },
+      {
+        "block_id": "b000015",
+        "line": 44,
+        "text": "that only need clipboard/native sharing actions request `COMPONENTS Sharing`",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000017",
+        "line": 50,
+        "text": "데스크톱 Society 앱 번들을 요구하거나 대체하지 않는다. 설치 회귀 검사는 빌드",
+        "basis": "lexical_match",
+        "context": "paragraph"
       }
     ],
     "commands": [
@@ -185,7 +286,7 @@
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true

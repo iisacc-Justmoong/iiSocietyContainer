@@ -23,6 +23,9 @@ public:
     /// Remove abandoned SDK temporaries immediately and keep one newest private
     /// .log per log directory. Active shared leases and public files are kept.
     static Report runOnce(const std::filesystem::path& root, std::string_view identifier);
+    /// Clean only abandoned file-provider snapshots for this validated identity.
+    /// Active leases, unknown contents, other packages and all history survive.
+    static Report runProviderSnapshotsOnce(const std::filesystem::path& root, std::string_view identifier);
     /// Register an initial asynchronous scan and recurring scans on one process
     /// worker. Reopening the same root/identity does not create another worker.
     /// The process owns the worker and joins it during normal shutdown.

@@ -2,6 +2,12 @@
 set(IISOCIETYCONTAINER_BUILD_GUI OFF)
 set(IISOCIETYCONTAINER_HAS_DESKTOP_MOUNT OFF)
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    # Install into this build's private staging area; the Qt-free package must
+    # include its own documents without requiring a desktop Society bundle.
+    add_test(NAME iiSocietyContainer.native_documentation_install COMMAND "${CMAKE_COMMAND}"
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DDATA_DIR=${CMAKE_INSTALL_DATADIR}" -DNATIVE_ONLY=ON
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/documentation_install.cmake")
     foreach(name IN ITEMS directory_storage file_tree maintenance file_repository file_repository_locking inventory_index)
         add_executable(iiSocietyContainerNative_${name} "tests/${name}.cpp")
         target_link_libraries(iiSocietyContainerNative_${name} PRIVATE
@@ -16,8 +22,9 @@ install(TARGETS iiSocietyContainerFileTree iiSocietyContainerMaintenance iiSocie
 install(FILES FileTree.h DirectoryStorage.h StorageMaintenance.h FileRepository.h iiSocietyContainerExport.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES src/Index/InventoryIndex.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES docs/Space.md DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer/docs)
 install(FILES README.md LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer)
-install(FILES docs/ManagedFiles.md docs/FileTree.md docs/DirectoryStorage.md docs/StorageMaintenance.md docs/NativeBuild.md docs/License.md
+install(FILES docs/ManagedFiles.md docs/Models.md docs/FileTree.md docs/DirectoryStorage.md docs/StorageMaintenance.md docs/NativeBuild.md docs/License.md
     DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer/docs)
 install(FILES platform/ios/iiSocietyContainerIOS.cmake
     DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer/platform/ios)

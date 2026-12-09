@@ -10,6 +10,7 @@
 #include <optional>
 
 namespace iiFileProvider { class TemporaryFile; }
+namespace iiSocietyContainer { class SocietyDrive; }
 
 namespace iiSocietyContainer::detail {
 
@@ -33,8 +34,13 @@ public:
                                  const std::shared_ptr<std::atomic_bool> &cancelled, QString *error,
                                  ImportFailure *failure = nullptr,
                                  const std::function<void()> &waiting = {},
-                                 const std::function<bool(const QString &)> &catalogReserved = {});
+                                 const std::function<bool(const QString &)> &catalogReserved = {},
+                                 QList<QPair<QString, QString>> *publishedMembers = nullptr);
 };
+
+/// Convert exact, verified copied legacy classifications into newly owned
+/// adjacent metadata documents after the asset group has been published.
+void publishCopiedClassifications(const SocietyDrive &drive,const QList<QPair<QString,QString>> &group);
 
 // Resolve provider-owned files belonging to a native asset. This only plans
 // paths; the caller validates its storage boundary and publishes the group.
