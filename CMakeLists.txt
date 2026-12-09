@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(iiSocietyContainer VERSION 0.16.2 LANGUAGES CXX)
+set(iiSocietyContainer_SPDX_LICENSE "Apache-2.0")
 include(./cmake/ModuleImports.cmake)
 # File creation is owned by iiFileProvider.
 find_package(iiFileProviderNative 0.7 CONFIG REQUIRED HINTS "$ENV{IIFILEPROVIDER_PREFIX}" "$ENV{HOME}/.local/SDK/iiFileProvider")
@@ -26,9 +27,10 @@ endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 include(CTest)
+option(IISOCIETYCONTAINER_BUILD_QT "Build the Qt storage adapters and platform integration" ON)
 # Publish the native host before any SDK files. If an unprovisioned build
 # would downgrade an existing FSKit installation, fail before changing it.
-if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND IISOCIETYCONTAINER_BUILD_QT)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(_native_directory "${CMAKE_CURRENT_BINARY_DIR}/native")
     set(_native_app "${_native_directory}/Society.app")
@@ -62,7 +64,6 @@ if(EMSCRIPTEN)
 endif()
 
 include(cmake/NativeTargets.cmake)
-option(IISOCIETYCONTAINER_BUILD_QT "Build the Qt storage adapters and platform integration" ON)
 if(NOT IISOCIETYCONTAINER_BUILD_QT)
     include(cmake/NativeBuild.cmake)
     return()
@@ -667,7 +668,8 @@ install(FILES src/Models/ModelImportService.h src/Models/ModelImportSource.h src
 install(FILES src/Operations/FileJobService.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES platform/android/AndroidStorage.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES src/Store/StoreSection.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/src/Store)
-install(FILES README.md docs/FileLoading.md DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer COMPONENT Documentation)
+install(FILES README.md docs/FileLoading.md LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer COMPONENT Documentation)
+install(FILES docs/License.md DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer/docs COMPONENT Documentation)
 if(BUILD_TESTING)
     add_test(NAME iiSocietyContainer.documentation_install COMMAND "${CMAKE_COMMAND}"
         "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"

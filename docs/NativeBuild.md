@@ -45,3 +45,14 @@ that only need clipboard/native sharing actions request `COMPONENTS Sharing`
 and link `iiSocietyContainer::Sharing`. It uses Qt Gui and Concurrent but does
 not import QML or Qt Quick. `Gui` retains the asynchronous image provider,
 dashboard adapters, and application/window integration, and links Sharing.
+
+Qt를 끈 네이티브 전용 설치는 문서·라이선스와 네이티브 라이브러리를 설치하며
+데스크톱 Society 앱 번들을 요구하거나 대체하지 않는다. 설치 회귀 검사는 빌드
+디렉터리 아래의 별도 접두어에서 이 계약과 문서 원본의 일치를 검사한다.
+
+---
+수정: Codex (GPT-6) · 2026-12-09 23:38 KST · 네이티브 전용 설치와 문서 보존 계약 추가
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-09T23:38:00+09:00 | 네이티브 전용 설치와 문서 보존 계약 추가.
