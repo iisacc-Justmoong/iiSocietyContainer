@@ -1,6 +1,7 @@
 #include "SymbolicLink.h"
 #include "ModelStore.h"
 #include "SharedStorage.h"
+#include "FileRepository.h"
 #include <FileCatalog.h>
 #include <iiFileProviderDevice.h>
 #include <iiFileProviderPresentation.h>
@@ -32,6 +33,24 @@ bool write(const QString &path, const QByteArray &bytes)
 QByteArray read(const QString &path)
 {
     QFile file(path); return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Construct a historical model record explicitly. Current intake deliberately
+// never captures payloads, but the legacy-recovery contract still has to be
+// exercised against a catalog, object history and classification that predate it.
+void seedLegacyModel(const SharedStorage &storage, const QString &root, const QString &relative)
+{
+    const auto nativeRoot = std::filesystem::path(root.toStdU16String());
+    const auto nativeModel = std::filesystem::path((root + "/Models/" + relative).toStdU16String());
+    iiFileProvider::FileCatalog catalog(nativeRoot / "Models", iiFileProvider::FileCatalog::Access::Create,
+        FileRepository::classificationDirectory(nativeRoot, "models"));
+    CTEST_CHECK(catalog.registerFile(relative.toUtf8().toStdString()).metadataWritten);
+    CTEST_CHECK(iiFileProvider::native::Presentation::waitForIdle(std::chrono::seconds(10)));
+    auto repository = storage.fileRepository();
+    const auto logical = std::string("models/") + relative.toUtf8().toStdString();
+    (void)repository->objects().importDocument(nativeModel, logical,
+        {QFileInfo(relative).fileName().toUtf8().toStdString()}, repository->sessionKey());
+    (void)repository->observe(logical);
 }
 QByteArray tensorFile(const QJsonObject &header, const QByteArray &data)
 {
@@ -203,7 +222,7 @@ public:
         CTEST_CHECK(write(source, bytes));
         const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
         QString error;
-        CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Models, "Checkpoint/recover.safetensors", &error), qPrintable(error));
+        seedLegacyModel(*storage, fixture.path(), "Checkpoint/recover.safetensors");
         const auto before = storage->fileTracking(StoreSection::Models, "Checkpoint/recover.safetensors");
         CTEST_CHECK(!before.value("objectKey").toString().isEmpty());
         CTEST_CHECK(QFile::rename(fixture.filePath(".society-runtime/classifications/models/Checkpoint/recover.safetensors.iisacc.json"),
@@ -215,7 +234,11 @@ public:
         CTEST_CHECK_MESSAGE(storage->reconcileFiles(&error), qPrintable(error));
         const auto after = storage->fileTracking(StoreSection::Models, "LLM/recover.safetensors", &error);
         CTEST_CHECK_MESSAGE(!after.isEmpty(), qPrintable(error));
-        CTEST_COMPARE(after.value("status").toString(), QStringLiteral("ready"));
+        // An external move can change the native source stamp. Reconciliation
+        // may reconnect the historical identity, but must not claim the
+        // resident bytes are verified merely because the catalog matched.
+        CTEST_CHECK_MESSAGE(after.value("status").toString() == QStringLiteral("pending"),
+            QJsonDocument(after).toJson(QJsonDocument::Compact).constData());
         CTEST_COMPARE(after.value("objectKey"), before.value("objectKey"));
         CTEST_COMPARE(after.value("resource").toObject().value("contentRevision"), before.value("resource").toObject().value("contentRevision"));
         CTEST_COMPARE(read(destination), bytes);
@@ -233,7 +256,7 @@ public:
         const auto bytes = weights({"tensor"}); CTEST_CHECK(write(source, bytes));
         const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
         QString error;
-        CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Models, "Checkpoint/model.safetensors", &error), qPrintable(error));
+        seedLegacyModel(*storage, fixture.path(), "Checkpoint/model.safetensors");
         const auto before = storage->fileTracking(StoreSection::Models, "Checkpoint/model.safetensors");
         CTEST_CHECK(QFile::rename(fixture.filePath(".society-runtime/classifications/models/Checkpoint/model.safetensors.iisacc.json"),
                               source + ".iisacc.json"));
@@ -297,7 +320,7 @@ public:
         const auto target = fixture.filePath("Models/LLM/model.safetensors");
         CTEST_CHECK(write(source, weights({"tensor"})));
         const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
-        QString error; CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Models, "Checkpoint/model.safetensors", &error), qPrintable(error));
+        QString error; seedLegacyModel(*storage, fixture.path(), "Checkpoint/model.safetensors");
         CTEST_CHECK(QFile::rename(fixture.filePath(".society-runtime/classifications/models/Checkpoint/model.safetensors.iisacc.json"),
                               source + ".iisacc.json"));
         const auto original = read(source + ".iisacc.json"); CTEST_CHECK(!original.isEmpty());
@@ -854,7 +877,7 @@ public:
         }
         const auto journal = read(base + "/.model-paths.json");
         const auto repeated = store->organize();
-        CTEST_CHECK(repeated.errors.isEmpty()); CTEST_CHECK(repeated.moved.isEmpty());
+        CTEST_CHECK_MESSAGE(repeated.errors.isEmpty(), qPrintable(repeated.errors.join('\n'))); CTEST_CHECK(repeated.moved.isEmpty());
         CTEST_COMPARE(read(base + "/.model-paths.json"), journal);
         QString error;
         CTEST_COMPARE(store->place(manual, ModelType::LoRA, &error), base + "/LoRA/keep.safetensors");

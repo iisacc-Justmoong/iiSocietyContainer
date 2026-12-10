@@ -43,6 +43,12 @@ macOS·iOS File Provider, Android DocumentsProvider, Linux FUSE·Windows Dokan�
 `file_operations`와 `native_files`는 이전 기본 이름의 정상 변경과 삭제 후 미복구를 검사한다.
 Android 기기 및 Linux/Windows 마운트 검사에도 같은 계약을 적용한다.
 
+데스크톱 마운트 서비스는 컨테이너 내부의 실행 디렉터리와 `drives.json`을 소유자
+전용으로 유지한다. 레지스트리의 원자적 저장은 임시 파일을 연 뒤 권한 설정이
+성공해야 게시한다. 재시작 시 레지스트리가 심볼릭 링크이면 읽지 않는다.
+`mount_service` 검사는 스텁 마운트로 권한, 링크와 등록 수명을 확인하며 실제 OS
+마운트의 동작을 검증하지는 않는다.
+
 Photos는 별도 `StoreSection::Photos`이며 공개 Files 경로 바깥의 최상위 `Photos/`를 사용한다.
 이전 매니페스트의 Photos 이전 계약은 [Photos.md](Photos.md)를 참고한다.
 

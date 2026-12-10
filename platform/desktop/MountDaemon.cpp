@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -46,13 +47,19 @@ public:
             if (id != excluding) registrations.append(QJsonObject{{"identifier", id}, {"sourcePath", entry.root}, {"mountPoint", entry.point}});
         const auto bytes = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"drives", registrations}}).toJson();
         iiFileProvider::SaveFile output(registryPath());
-        output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        return output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size() && output.commit();
+        // Permissions apply to the opened temporary file and must succeed
+        // before the private registry is atomically published.
+        using ProviderFile = iiFileProvider::FileDevice;
+        return output.open(QIODevice::WriteOnly)
+            && output.setPermissions(ProviderFile::ReadOwner | ProviderFile::WriteOwner)
+            && output.write(bytes) == bytes.size() && output.commit();
     }
     void restore()
     {
         iiFileProvider::FileDevice input(registryPath());
-        if (QFileInfo(input).isSymLink() || !input.open(QIODevice::ReadOnly) || input.size() > 65536) return;
+        // FileDevice is a QIODevice, not a QFileDevice. Inspect the registry
+        // path without following an existing symlink before opening its data.
+        if (QFileInfo(registryPath()).isSymLink() || !input.open(QIODevice::ReadOnly) || input.size() > 65536) return;
         const auto registry = QJsonDocument::fromJson(input.readAll()).object();
         if (registry.value("schemaVersion").toInt() != 1) return;
         for (const auto &value : registry.value("drives").toArray()) {
@@ -133,7 +140,8 @@ int serve(const SharedStorage &storage)
     QString error;
     const auto directory = storage.ensureRuntimeDirectory("mount-service", &error);
     if (directory.isEmpty()) { qCritical("Society Files: %s", qPrintable(error)); return 1; }
-    iiFileProvider::FileDevice::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    using ProviderFile = iiFileProvider::FileDevice;
+    ProviderFile::setPermissions(directory, ProviderFile::ReadOwner | ProviderFile::WriteOwner | ProviderFile::ExeOwner);
     iiFileProvider::LockFile lock(QDir(directory).filePath("service.lock"));
     if (!lock.tryLock(0)) return 0;
     const auto name = serverName(directory);

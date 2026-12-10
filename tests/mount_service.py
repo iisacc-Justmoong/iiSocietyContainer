@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,11 @@ with tempfile.TemporaryDirectory(prefix='mount-service-', dir=build) as temporar
         assert Path(registered['systemPath']) == container / 'Files'
         assert registered['enabled']
         assert (container / '.society-runtime/mount-service/drives.json').is_file()
+        runtime = container / '.society-runtime/mount-service'
+        registry = runtime / 'drives.json'
+        if os.name == 'posix':
+            assert stat.S_IMODE(runtime.stat().st_mode) & 0o077 == 0, 'Mount state directory must remain owner-only'
+            assert stat.S_IMODE(registry.stat().st_mode) & 0o077 == 0, 'Mount registry must remain owner-only'
         assert not (temporary / 'outside-state').exists(), 'Container management must ignore external state-directory overrides'
         assert registered['isMounted'] is False and registered['filesystemType'] == '', 'A stub must not claim an OS mount'
         assert call('mount', str(container))['systemPath'] == registered['systemPath']
@@ -51,6 +57,21 @@ with tempfile.TemporaryDirectory(prefix='mount-service-', dir=build) as temporar
         call('register', str(temporary / 'missing'), success=False)
         process.terminate()
         process.wait(timeout=10)
+        # A redirected registry must not be read on restart or be rewritten.
+        # Retain the original bytes so the normal restart is checked as well.
+        if os.name == 'posix':
+            saved = registry.read_bytes()
+            redirected = temporary / 'redirected-registry.json'
+            redirected.write_bytes(saved)
+            registry.unlink()
+            registry.symlink_to(redirected)
+            process = start()
+            assert call('list')['drives'] == []
+            process.terminate()
+            process.wait(timeout=10)
+            assert redirected.read_bytes() == saved
+            registry.unlink()
+            registry.write_bytes(saved)
         process = start()
         assert call('refresh', identifier)['enabled']
         assert call('unmount', identifier)['isMounted'] is False

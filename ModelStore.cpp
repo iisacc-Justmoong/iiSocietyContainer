@@ -38,6 +38,19 @@ bool safeRelative(const QString &path)
         if (part.isEmpty() || part.startsWith('.')) return false;
     return true;
 }
+// Apple filesystems may return a canonically equivalent composed spelling when
+// the caller supplied decomposed Unicode. Preserve the existing case-sensitive
+// comparison and symlink checks; normalization only accepts equivalent text on
+// Apple platforms and does not grant access to a different path component.
+bool sameCanonicalSpelling(const QString &canonical, const QString &requested)
+{
+#ifdef Q_OS_DARWIN
+    return canonical.normalized(QString::NormalizationForm_C)
+        == requested.normalized(QString::NormalizationForm_C);
+#else
+    return canonical == requested;
+#endif
+}
 QString confined(const QString &root, const QString &relative, bool createParents = false)
 {
     if (!safeRelative(relative)) return {};
@@ -52,7 +65,7 @@ QString confined(const QString &root, const QString &relative, bool createParent
             info.refresh();
         }
         if (!info.exists()) return index == parts.size() - 1 ? current : QString();
-        if (info.canonicalFilePath() != current || (index < parts.size() - 1 && !info.isDir())) return {};
+        if (!sameCanonicalSpelling(info.canonicalFilePath(), current) || (index < parts.size() - 1 && !info.isDir())) return {};
     }
     return current;
 }
@@ -64,19 +77,19 @@ bool confinedMovePath(const QString &root, const QString &path)
     const auto parent = info.absolutePath();
     const auto parentRelative = iiFileProvider::Directory(root).relativeFilePath(parent);
     if (parent != root && confined(root, parentRelative) != parent) return false;
-    return !info.isSymLink() && !info.isJunction() && (!info.exists() || info.canonicalFilePath() == path);
+    return !info.isSymLink() && !info.isJunction() && (!info.exists() || sameCanonicalSpelling(info.canonicalFilePath(), path));
 }
 bool confinedPrivateMovePath(const QString &root, const QString &path) {
     if (!path.startsWith(root + '/') || QDir::cleanPath(path) != path) return false;
     QString current = root;
     const QFileInfo base(root);
-    if (!base.isDir() || base.isSymLink() || base.isJunction() || base.canonicalFilePath() != root) return false;
+    if (!base.isDir() || base.isSymLink() || base.isJunction() || !sameCanonicalSpelling(base.canonicalFilePath(), root)) return false;
     const auto parts = path.mid(root.size() + 1).split('/');
     for (qsizetype i = 0; i < parts.size(); ++i) {
         if (parts[i].isEmpty() || parts[i] == "." || parts[i] == "..") return false;
         current += '/' + parts[i];
         const QFileInfo info(current);
-        if (info.isSymLink() || info.isJunction() || (info.exists() && info.canonicalFilePath() != current)) return false;
+        if (info.isSymLink() || info.isJunction() || (info.exists() && !sameCanonicalSpelling(info.canonicalFilePath(), current))) return false;
         if (i + 1 < parts.size() && !info.isDir()) return false;
     }
     return true;
