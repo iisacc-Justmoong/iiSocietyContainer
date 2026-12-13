@@ -81,12 +81,13 @@ with tempfile.TemporaryDirectory(prefix="drive-cli-", dir=str(build)) as tempora
     # The native provider may retain a zero-byte lock inode for atomic writes.
     # It is internal state, not a user file or a cache entry.
     lock = package / ".iisacc-temporary.lock"
-    expected = sections | {".society-drive.json"}
+    # Space is a separate managed workspace, not one of the nine manifest sections.
+    expected = sections | {"Space", ".society-drive.json"}
     if lock.exists():
         assert lock.is_file() and lock.stat().st_size == 0
         expected.add(lock.name)
     assert {entry.name for entry in package.iterdir()} == expected
-    for section in sections:
+    for section in sections | {"Space"}:
         assert (package / section).is_dir(), section
     assert {entry.name for entry in (package / "Models").iterdir()} == model_types
     assert all((package / "Models" / name).is_dir() for name in model_types)

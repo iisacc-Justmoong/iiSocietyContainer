@@ -60,7 +60,7 @@ QString sourceLocationError(const QString& path)
         || (QFileInfo::exists(iiFileProvider::Directory(path).filePath("Info.plist"))
             && QFileInfo(iiFileProvider::Directory(path).filePath("bands")).isDir()))
         return QStringLiteral("Legacy Society disk images are not restored. Choose a .societycontainer directory package.");
-    if (const auto container = DiskImage::containerRoot(path.toStdString()))
+    if (const auto container = DiskImage::containerRoot(detail::diskImagePath(path)))
         return QStringLiteral("This legacy Society Files volume is unmanaged. Choose a .societycontainer directory package.");
 #ifdef Q_OS_MACOS
     const QFileInfo cloudStorage(iiFileProvider::Directory::home().filePath(QStringLiteral("Library/CloudStorage")));

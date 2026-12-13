@@ -1,7 +1,7 @@
 #include <iiFileProviderStorage.h>
 #include "DirectoryStorage.h"
 #include <algorithm>
-#include <cctype>
+#include <limits>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -25,7 +25,24 @@ bool directDirectory(const std::filesystem::path& path)
     const auto status = std::filesystem::symlink_status(path, error);
     if (error || !std::filesystem::is_directory(status)) return false;
     const auto canonical = std::filesystem::canonical(path, error);
-    return !error && canonical == path;
+    if (error) return false;
+    if (canonical == path) return true;
+#ifdef _WIN32
+    // Every component was checked for reparse points above. Compare only the
+    // remaining spelling difference without collapsing dot segments or links.
+    auto actual = canonical;
+    auto requested = path;
+    actual.make_preferred();
+    requested.make_preferred();
+    const auto& actualText = actual.native();
+    const auto& requestedText = requested.native();
+    if (actualText.size() != requestedText.size() ||
+        actualText.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) return false;
+    const auto length = static_cast<int>(actualText.size());
+    return CompareStringOrdinal(actualText.data(), length, requestedText.data(), length, TRUE) == CSTR_EQUAL;
+#else
+    return false;
+#endif
 }
 bool legacyImage(const std::filesystem::path& path)
 {
@@ -36,9 +53,11 @@ bool legacyImage(const std::filesystem::path& path)
 }
 bool packageName(const std::filesystem::path& path)
 {
-    auto extension = path.extension().string();
-    std::ranges::transform(extension, extension.begin(), [](unsigned char value) { return std::tolower(value); });
-    return extension == ".societycontainer";
+    auto extension = path.extension().native();
+    std::ranges::transform(extension, extension.begin(), [](auto value) {
+        return value >= 'A' && value <= 'Z' ? static_cast<decltype(value)>(value + ('a' - 'A')) : value;
+    });
+    return extension == std::filesystem::path(".societycontainer").native();
 }
 }
 bool DirectoryStorage::isPackageDirectory(const std::filesystem::path& path)

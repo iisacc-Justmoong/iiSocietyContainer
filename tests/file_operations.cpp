@@ -617,6 +617,20 @@ public:
         CTEST_CHECK(map.pendingRequests().isEmpty());
     }
 
+#ifdef Q_OS_WIN
+    void unicodePathsResolveTheirContainingDrive() {
+        QTemporaryDir temp(QDir::currentPath() + "/unicode-containing-drive-XXXXXX");
+        CTEST_CHECK(temp.isValid());
+        const auto parent = temp.filePath(QString::fromUtf8("사용자 저장소"));
+        CTEST_CHECK(QDir().mkdir(parent));
+        const auto drive = SocietyDrive::createAt(parent); CTEST_CHECK(drive);
+        const auto filePath = drive->rootPath() + QString::fromUtf8("/Files/한글.txt");
+        QFile file(filePath); CTEST_CHECK(file.open(QIODevice::WriteOnly));
+        CTEST_COMPARE(file.write("test"), 4); file.close();
+        const auto containing = FileOperations::containingDrive(filePath); CTEST_CHECK(containing);
+        CTEST_COMPARE(containing->identifier(), drive->identifier());
+    }
+#endif
     void ordinaryDirectoryWithoutDriveTerminates() {
         QTemporaryDir directory(QDir::currentPath() + "/ordinary-root-XXXXXX.societycontainer");
         CTEST_CHECK(directory.isValid());
@@ -802,6 +816,9 @@ int main(int argc, char** argv)
     runner.run("renamedAndLegacyDeletedItemsKeepTrustworthyOrigins", [&] { tests.renamedAndLegacyDeletedItemsKeepTrustworthyOrigins(); });
     runner.run("rejectsRedirectedRecoveryJournalWithoutMovingSource", [&] { tests.rejectsRedirectedRecoveryJournalWithoutMovingSource(); });
     runner.run("refusesPartiallyAvailableReplicaWithoutDownloading", [&] { tests.refusesPartiallyAvailableReplicaWithoutDownloading(); });
+#ifdef Q_OS_WIN
+    runner.run("unicodePathsResolveTheirContainingDrive", [&] { tests.unicodePathsResolveTheirContainingDrive(); });
+#endif
     runner.run("ordinaryDirectoryWithoutDriveTerminates", [&] { tests.ordinaryDirectoryWithoutDriveTerminates(); });
     runner.run("temporaryLeaseMetadataIsProtectedAndNotCopied", [&] { tests.temporaryLeaseMetadataIsProtectedAndNotCopied(); });
     runner.run("createsDirectoriesAndMovesCompleteTrees", [&] { tests.createsDirectoriesAndMovesCompleteTrees(); });

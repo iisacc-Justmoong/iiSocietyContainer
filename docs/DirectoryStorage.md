@@ -11,6 +11,18 @@
 
 기본 Society 저장소는 디스크 이미지 없이 호스트 파일시스템의 `Society.societycontainer` 디렉터리 패키지 하나를 사용한다. Storage 화면의 9개 분류와 실제 섹션이 직접 대응한다.
 
+Windows에서는 이미 존재하는 같은 경로의 영문 대소문자 표기가 달라도 유효한
+패키지를 열고 같은 저장소 식별자를 유지한다. 경로의 각 구성요소가 리디렉션되지
+않았는지 먼저 검사하며 junction·심볼릭 링크와 `..`가 포함된 우회 경로는 계속
+거부한다. 이 비교 변경은 Windows에 한정된다. 네이티브 디렉터리 및 Files 뷰
+회귀 시험과 기존 배포 소비자를 사용한 Windows MSVC 실행으로 확인했다.
+Windows의 저장소 생성·기본 저장소 등록·파일 소속 조회는 한글과 운영체제 코드
+페이지로 표현할 수 없는 문자를 포함한 경로도 네이티브 유니코드로 전달한다.
+디스크 이미지 검사의 다른 운영체제 경로 처리는 유지한다. 패키지 접미사 확인도
+경로 전체를 시스템 문자 집합으로 변환하지 않는다. 네이티브 및 Qt 시험은 한글과
+시스템 문자 집합으로 표현할 수 없는 이름을, CLI 시험은 한글 이름을 사용한다.
+파일 작업 시험은 직접 사용하는 임시 파일 라이브러리를 명시적으로 링크한다.
+
 ```text
 Society.societycontainer/
 ├── Files/
@@ -18,6 +30,7 @@ Society.societycontainer/
 ├── Asset Library/
 ├── Generation History/
 ├── Models/
+├── Space/
 ├── Thinking Space/
 ├── Forked/
 ├── Published/
@@ -30,7 +43,7 @@ Society.societycontainer/
 
 숨김 상태 디렉터리는 해당 기능을 사용하면 생성된다. 객체 버전 이력과 동기화 인덱스는 보존하며, 사용자 파일의 실제 경로는 각 섹션 아래이다. `Models/`는 기존 Checkpoint, Embedding, Hypernetwork, VAE, LLM 등의 유형별 하위 디렉터리를 유지한다. 기존 Photos 레코드·미리보기와 Generation History 파일도 경로를 변경하지 않는다.
 
-신규 빈 저장소에는 9개 섹션 디렉터리와 `.society-drive.json`, `Models/` 아래의 빈 모델 유형 디렉터리 23개가 있다. 기존 저장소는 `ModelStore::ensureLayout()` 또는 Society 데몬의 백그라운드 모델 정리 작업으로 빠진 유형을 보완한다. 읽기용 드라이브 열기는 폴더를 직접 추가하지 않는다. 생성은 모델·사진·사용자 파일을 자동 복사하거나 저장 공간을 사전 할당하지 않는다. `.society-photos/`, `.society-objects/`, `.society-sync/`는 초기 필수 구성에 포함되지 않으며 해당 기능을 사용하면서 필요한 상태만 추가한다. 같은 위치에 과거 `.societycontainer` 또는 `.sparsebundle`이 남아 있으면 그 패키지의 실제 점유는 신규 일반 폴더와 별개이다. 새 저장소 생성은 이전 데이터나 복구 패키지를 자동 삭제하지 않는다.
+신규 빈 저장소에는 9개 섹션 디렉터리, 별도의 빈 관리 영역 `Space/`와 `.society-drive.json`, `Models/` 아래의 빈 모델 유형 디렉터리 23개가 있다. 기존 저장소는 `ModelStore::ensureLayout()` 또는 Society 데몬의 백그라운드 모델 정리 작업으로 빠진 유형을 보완한다. 읽기용 드라이브 열기는 폴더를 직접 추가하지 않는다. 생성은 모델·사진·사용자 파일을 자동 복사하거나 저장 공간을 사전 할당하지 않는다. `.society-photos/`, `.society-objects/`, `.society-sync/`는 초기 필수 구성에 포함되지 않으며 해당 기능을 사용하면서 필요한 상태만 추가한다. 같은 위치에 과거 `.societycontainer` 또는 `.sparsebundle`이 남아 있으면 그 패키지의 실제 점유는 신규 일반 폴더와 별개이다. 새 저장소 생성은 이전 데이터나 복구 패키지를 자동 삭제하지 않는다.
 
 Finder 볼륨 정보의 전체 용량·여유 공간·사용 중인 공간은 원본 디렉터리가 있는 호스트 파일시스템의 통계이다. `Files/`를 투영한 볼륨은 같은 물리 공간을 공유하므로 이 값에 다른 호스트 파일이 포함될 수 있다. Society 자체의 점유는 원본 저장소의 파일 할당량으로 확인한다. macOS에서는 `du -sk '/absolute/source/Society.societycontainer'`를 사용하며, 논리 파일 크기와 실제 할당량은 희소 파일이나 APFS 복제본에서 다를 수 있다. FSKit 파일의 할당 바이트는 Darwin `stat(2)`의 `st_blocks × 512`이며, `st_blksize`는 권장 입출력 크기이므로 점유 계산에 사용하지 않는다.
 

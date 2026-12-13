@@ -545,7 +545,13 @@ void FileOperations::setRelocationHandler(RelocationHandler handler) {
 FileOperations::FileOperations(SocietyDrive drive) : m_drive(std::move(drive)) {}
 std::optional<SocietyDrive> FileOperations::containingDrive(const QString &path) {
     if (!QFileInfo(path).isAbsolute()) return {};
-    if (const auto root = DiskImage::containerRoot(path.toStdString())) return SocietyDrive::open(QString::fromStdString(root->string()));
+    if (const auto root = DiskImage::containerRoot(detail::diskImagePath(path))) {
+#ifdef Q_OS_WIN
+        return SocietyDrive::open(QString::fromStdWString(root->wstring()));
+#else
+        return SocietyDrive::open(QString::fromStdString(root->string()));
+#endif
+    }
     QString parent = iiFileProvider::Directory::cleanPath(path);
     for (;;) {
         if (QFileInfo::exists(iiFileProvider::Directory(parent).filePath(".society-drive.json"))) return SocietyDrive::open(parent);

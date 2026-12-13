@@ -14,6 +14,22 @@ using namespace iiSocietyContainer;
 
 class FilesViewTests : public QObject {
 public:
+#ifdef Q_OS_WIN
+    void acceptsDifferentCaseForAnExistingDrivePath()
+    {
+        QTemporaryDir temporary(QDir::current().filePath("case-check-XXXXXX.societycontainer"));
+        CTEST_CHECK(temporary.isValid());
+        const auto drive = SocietyDrive::create(temporary.path()); CTEST_CHECK(drive);
+        QString alternate = temporary.path();
+        const auto marker = alternate.lastIndexOf("case-check-"); CTEST_CHECK(marker >= 0);
+        alternate.replace(marker, 11, "CASE-CHECK-");
+        CTEST_CHECK(alternate != temporary.path());
+        if (!QFileInfo::exists(alternate)) return; // A case-sensitive Windows directory has no alias.
+        const auto reopened = SocietyDrive::open(alternate); CTEST_CHECK(reopened);
+        CTEST_COMPARE(reopened->identifier(), drive->identifier());
+        CTEST_CHECK(FilesView::open(alternate));
+    }
+#endif
     void filesStartEmptyAndStayEmptyAcrossReopenAndReplicaCompletion()
     {
         QTemporaryDir temporary(QDir::current().filePath("empty-files-XXXXXX.societycontainer"));
@@ -231,6 +247,10 @@ int main(int argc, char** argv)
     const bool allRows = selection == "rejectsPaths";
     society_ctest::CTestRunner runner(allRows ? std::string_view{} : selection);
     FilesViewTests tests;
+#ifdef Q_OS_WIN
+    if (!allRows)
+        runner.run("acceptsDifferentCaseForAnExistingDrivePath", [&] { tests.acceptsDifferentCaseForAnExistingDrivePath(); });
+#endif
     if (!allRows)
         runner.run("filesStartEmptyAndStayEmptyAcrossReopenAndReplicaCompletion", [&] { tests.filesStartEmptyAndStayEmptyAcrossReopenAndReplicaCompletion(); });
     if (!allRows)

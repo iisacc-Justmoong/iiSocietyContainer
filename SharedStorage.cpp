@@ -115,7 +115,7 @@ bool SharedStorage::setDefaultContainer(const QString &path, QString *error)
 {
     if (error) error->clear();
 #if !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
-    if (DiskImage::mountedAt(path.toStdString())) {
+    if (DiskImage::mountedAt(detail::diskImagePath(path))) {
         fail(error, QStringLiteral("Legacy Society disk images cannot be selected. Choose a .societycontainer directory package."));
         return false;
     }
@@ -242,7 +242,7 @@ std::optional<SharedStorage> SharedStorage::openImpl(const QString &path, QStrin
         }
     }
 #if !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
-    if (DiskImage::mountedAt(selected.toStdString())) {
+    if (DiskImage::mountedAt(detail::diskImagePath(selected))) {
         fail(error, QStringLiteral("Legacy Society disk images are not restored. Choose a .societycontainer directory package."));
         return {};
     }

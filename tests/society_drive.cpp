@@ -64,11 +64,19 @@ public:
         CTEST_CHECK(QDir().mkdir(qtParent));
         const auto nativeParent = parent.filePath(QString::fromUtf8("Native 한글 #100%"));
 #ifdef Q_OS_WIN
+        const auto dottedParent = parent.filePath(QString::fromUtf8("확장자.📁"));
+        CTEST_CHECK(QDir().mkdir(dottedParent));
+#endif
+#ifdef Q_OS_WIN
         CTEST_CHECK(std::filesystem::create_directory(std::filesystem::path(nativeParent.toStdWString())));
 #else
         CTEST_CHECK(std::filesystem::create_directory(std::filesystem::path(nativeParent.toStdString())));
 #endif
+#ifdef Q_OS_WIN
+        for (const auto &location : {qtParent, nativeParent, dottedParent}) {
+#else
         for (const auto &location : {qtParent, nativeParent}) {
+#endif
             QString error;
             const auto drive = SocietyDrive::createAt(location, &error);
             CTEST_CHECK_MESSAGE(drive, qPrintable(error));

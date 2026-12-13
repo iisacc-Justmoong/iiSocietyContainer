@@ -62,6 +62,26 @@ void removeEmptyModelCategories(const SocietyDrive &drive)
 class SharedStorageTests : public QObject
 {
 public:
+#ifdef Q_OS_WIN
+    void windowsUnicodeStorageCanBeRegisteredAndOpened() {
+        QTemporaryDir fixture(QDir::current().filePath("unicode-shared-XXXXXX"));
+        CTEST_CHECK(fixture.isValid());
+        const auto parent = fixture.filePath(QString::fromUtf8("사용자 저장소"));
+        CTEST_CHECK(QDir().mkdir(parent));
+        QString error;
+        const auto drive = SocietyDrive::createAt(parent, &error);
+        CTEST_CHECK_MESSAGE(drive, qPrintable(error));
+        qputenv("SOCIETY_STORAGE_SETTINGS_PATH", fixture.filePath("settings.json").toUtf8());
+        qunsetenv("SOCIETY_CONTAINER_PATH");
+        CTEST_CHECK_MESSAGE(SharedStorage::setDefaultContainer(drive->rootPath(), &error), qPrintable(error));
+        const auto explicitStorage = SharedStorage::open(drive->rootPath(), &error);
+        CTEST_CHECK_MESSAGE(explicitStorage, qPrintable(error));
+        const auto selectedStorage = SharedStorage::open({}, &error);
+        CTEST_CHECK_MESSAGE(selectedStorage, qPrintable(error));
+        CTEST_COMPARE(explicitStorage->drive().identifier(), drive->identifier());
+        CTEST_COMPARE(selectedStorage->drive().identifier(), drive->identifier());
+    }
+#endif
     void emptyModelCategoriesAppearInLocalAndReplicaListings(bool replica) {
         QTemporaryDir fixture(QDir::current().filePath("model-empty-categories-XXXXXX.societycontainer"));
         CTEST_CHECK(fixture.isValid());
@@ -1584,6 +1604,9 @@ int main(int argc, char** argv)
         } cleanup;
         action();
     };
+#ifdef Q_OS_WIN
+    runner.run("windowsUnicodeStorageCanBeRegisteredAndOpened", [&] { scoped([&] { tests.windowsUnicodeStorageCanBeRegisteredAndOpened(); }); });
+#endif
     runner.run("emptyModelCategoriesAppearInLocalAndReplicaListings:local", [&] { scoped([&] { tests.emptyModelCategoriesAppearInLocalAndReplicaListings(false); }); });
     runner.run("emptyModelCategoriesAppearInLocalAndReplicaListings:replica", [&] { scoped([&] { tests.emptyModelCategoriesAppearInLocalAndReplicaListings(true); }); });
     runner.run("legacyClassificationsAreIsolatedWithoutMergingUnknownFiles", [&] { scoped([&] { tests.legacyClassificationsAreIsolatedWithoutMergingUnknownFiles(); }); });

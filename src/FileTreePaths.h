@@ -27,4 +27,15 @@ inline std::filesystem::path nativePath(const QString& path)
     return std::filesystem::path(path.toStdString());
 #endif
 }
+
+// Retain the existing disk-image spelling on other platforms while passing
+// native wide paths to Windows instead of the process multibyte code page.
+inline std::filesystem::path diskImagePath(const QString& path)
+{
+#ifdef Q_OS_WIN
+    return nativePath(path);
+#else
+    return std::filesystem::path(path.toStdString());
+#endif
+}
 }
