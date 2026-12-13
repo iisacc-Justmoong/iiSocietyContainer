@@ -27,6 +27,7 @@ public:
         if (!QFileInfo::exists(alternate)) return; // A case-sensitive Windows directory has no alias.
         const auto reopened = SocietyDrive::open(alternate); CTEST_CHECK(reopened);
         CTEST_COMPARE(reopened->identifier(), drive->identifier());
+        CTEST_COMPARE(reopened->rootPath(), drive->rootPath());
         CTEST_CHECK(FilesView::open(alternate));
     }
 #endif

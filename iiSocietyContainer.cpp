@@ -21,6 +21,15 @@ SocietyContainer::SocietyContainer(const QString& directoryPath)
     }
 
     m_rootPath = directory.canonicalFilePath();
+#ifdef Q_OS_WIN
+    // Qt preserves the spelling used by the caller on Windows. Resolve the
+    // filesystem's spelling so native consumers see the same canonical root.
+    if (!m_rootPath.isEmpty()) {
+        std::error_code error;
+        const auto native = std::filesystem::canonical(detail::nativePath(m_rootPath), error);
+        if (!error) m_rootPath = QDir::fromNativeSeparators(QString::fromStdWString(native.wstring()));
+    }
+#endif
     if (m_rootPath.isEmpty()) {
         m_errorString = QStringLiteral("The directory path could not be resolved: %1")
                             .arg(directoryPath);
