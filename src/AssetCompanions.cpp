@@ -28,7 +28,8 @@ namespace {
 void fail(QString *error, const QString &message) { if (error) *error = message; }
 std::filesystem::path native(const QString &path) { return std::filesystem::path(path.toStdU16String()); }
 QString previewPath(const QString &asset) {
-    return QString::fromStdU16String(iiFileProvider::native::Presentation::companionPath(native(asset)).u16string());
+    return QDir::fromNativeSeparators(QString::fromStdU16String(
+        iiFileProvider::native::Presentation::companionPath(native(asset)).u16string()));
 }
 bool present(const QFileInfo &info) { return info.exists() || info.isSymLink() || info.isJunction(); }
 /// Directory-owned metadata is moved by its path index, not as a legacy
@@ -64,7 +65,7 @@ QString privateClassificationPath(const QString &asset, bool createParent, QStri
         if (relative.isEmpty()) return {};
         auto target = FileRepository::classificationDirectory(native(drive->rootPath()), storeSectionKey(section).toStdString()) / native(relative);
         target += ".iisacc.json";
-        const auto result = QString::fromStdU16String(target.u16string());
+        const auto result = QDir::fromNativeSeparators(QString::fromStdU16String(target.u16string()));
         if (createParent) {
             QString problem;
             const auto storage = SharedStorage::open(drive->rootPath(), &problem);

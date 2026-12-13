@@ -573,6 +573,18 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     set_target_properties(iiSocietyContainerSharedStorageTests PROPERTIES AUTOMOC ON)
     add_test(NAME iiSocietyContainer.shared_storage COMMAND ${_society_test_runner} $<TARGET_FILE:iiSocietyContainerSharedStorageTests>)
     set_tests_properties(iiSocietyContainer.shared_storage PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME iiSocietyContainer.legacy_classification_integrity COMMAND ${_society_test_runner}
+        $<TARGET_FILE:iiSocietyContainerSharedStorageTests> legacyClassificationMustMatchItsCatalogBeforeReadOrRecord)
+    set_tests_properties(iiSocietyContainer.legacy_classification_integrity PROPERTIES TIMEOUT 120)
+    add_test(NAME iiSocietyContainer.legacy_reconciliation_integrity COMMAND ${_society_test_runner}
+        $<TARGET_FILE:iiSocietyContainerSharedStorageTests> reconcilePreservesAConflictingPrivateClassification)
+    set_tests_properties(iiSocietyContainer.legacy_reconciliation_integrity PROPERTIES TIMEOUT 120)
+    add_test(NAME iiSocietyContainer.legacy_adjacent_integrity COMMAND ${_society_test_runner}
+        $<TARGET_FILE:iiSocietyContainerSharedStorageTests> reconcilePreservesAConflictingAdjacentClassification)
+    set_tests_properties(iiSocietyContainer.legacy_adjacent_integrity PROPERTIES TIMEOUT 120)
+    add_test(NAME iiSocietyContainer.fresh_classification_integrity COMMAND ${_society_test_runner}
+        $<TARGET_FILE:iiSocietyContainerSharedStorageTests> freshStorageDoesNotAdoptUnverifiedAdjacentClassifications)
+    set_tests_properties(iiSocietyContainer.fresh_classification_integrity PROPERTIES TIMEOUT 120)
     add_test(NAME iiSocietyContainer.shared_storage_model_contract COMMAND ${_society_test_runner} $<TARGET_FILE:iiSocietyContainerSharedStorageTests> directoryRefreshPublishesOnlyTheChangedRows)
     set_tests_properties(iiSocietyContainer.shared_storage_model_contract PROPERTIES TIMEOUT 120)
     add_test(NAME iiSocietyContainer.shared_storage_ctest_contract COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_shared_storage.py")

@@ -68,6 +68,15 @@ void recordMetadata(const SharedStorage &storage, StoreSection section, const QS
         if (!previous || !catalog.matchesIdentity(previous->key, catalogRelative) ||
             FileCatalog::classificationOwnerAt(native, privateDocument) != previous->key)
             throw std::runtime_error("The existing classification owner cannot be verified.");
+        const auto supplied = QJsonDocument::fromJson(QByteArray::fromStdString(
+            FileCatalog::classificationDocumentAt(native, privateDocument))).object();
+        const auto expected = QJsonDocument::fromJson(QByteArray::fromStdString(
+            catalog.metadataDocument(previous->key))).object();
+        if (supplied.value("fileKey") != expected.value("fileKey") ||
+            supplied.value("revision") != expected.value("revision") ||
+            supplied.value("metadata") != expected.value("metadata") ||
+            supplied.value("collections") != expected.value("collections"))
+            throw std::runtime_error("The existing classification differs from its catalog owner.");
         const auto updated = catalog.registerFile(catalogRelative);
         if (!updated.metadataWritten) throw std::runtime_error(updated.metadataError);
         return;

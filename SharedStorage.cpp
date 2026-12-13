@@ -339,6 +339,13 @@ QJsonObject SharedStorage::fileInformation(StoreSection section, const QString &
                 if (!registered || registered->key != parsed.value("fileKey").toString().toStdString())
                     throw std::runtime_error("Classification ownership is not verified.");
                 (void)catalog.read(registered->key, 0, 1);
+                const auto expected = QJsonDocument::fromJson(QByteArray::fromStdString(
+                    catalog.metadataDocument(registered->key))).object();
+                if (parsed.value("fileKey") != expected.value("fileKey") ||
+                    parsed.value("revision") != expected.value("revision") ||
+                    parsed.value("metadata") != expected.value("metadata") ||
+                    parsed.value("collections") != expected.value("collections"))
+                    throw std::runtime_error("Classification differs from its verified catalog owner.");
                 classification = parsed;
                 classification.insert("status", "ready");
             }

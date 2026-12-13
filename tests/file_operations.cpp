@@ -102,7 +102,11 @@ public:
         CTEST_CHECK(storage->fileTracking(StoreSection::Files, QFileInfo(copy.path).fileName()).value("resource").toObject().value("id") != identity);
     }
     void modelCategoryKeepsPrivateClassification() {
-        QTemporaryDir temp(QDir::currentPath() + "/private-model-XXXXXX.societycontainer");
+        QTemporaryDir parent(QDir::currentPath() + "/private-model-parent-XXXXXX");
+        CTEST_CHECK(parent.isValid());
+        const auto unicodeParent = parent.filePath(QString::fromUtf8("사용자.📁"));
+        CTEST_CHECK(QDir().mkdir(unicodeParent));
+        QTemporaryDir temp(QDir(unicodeParent).filePath("private-model-XXXXXX.societycontainer"));
         CTEST_CHECK(temp.isValid());
         const auto drive = SocietyDrive::create(temp.path()); CTEST_CHECK(drive);
         const auto source = temp.filePath("Models/Checkpoint/model.safetensors");
@@ -113,7 +117,7 @@ public:
         iiFileProvider::FileCatalog catalog(base, iiFileProvider::FileCatalog::Access::Create, vault);
         iiFileProvider::FileMetadata metadata; metadata.title = "Model classification";
         const auto original = catalog.registerFile("Checkpoint/model.safetensors", metadata);
-        CTEST_CHECK(original.metadataWritten);
+        CTEST_CHECK_MESSAGE(original.metadataWritten, original.metadataError.c_str());
         QString error; const auto store = ModelStore::open(temp.path(), &error); CTEST_CHECK_MESSAGE(store, qPrintable(error));
         const auto moved = store->place(source, ModelType::LLM, &error); CTEST_CHECK_MESSAGE(!moved.isEmpty(), qPrintable(error));
         CTEST_CHECK(!QFileInfo::exists(moved + ".iisacc.json"));

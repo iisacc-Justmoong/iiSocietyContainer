@@ -541,8 +541,8 @@ QString ModelStore::relocate(const QString &path, std::optional<ModelType> type,
         const auto rename = [&](const QString &from, const QString &to) {
             return detail::renameWithoutCopy(from, to);
         };
-        const auto privateRoot = QString::fromStdU16String(FileRepository::classificationDirectory(
-            detail::nativePath(m_drive.rootPath()), "models").u16string());
+        const auto privateRoot = QDir::fromNativeSeparators(QString::fromStdU16String(FileRepository::classificationDirectory(
+            detail::nativePath(m_drive.rootPath()), "models").u16string()));
         for (const auto &move : moves) {
             const bool publicPair = confinedMovePath(base, move.first) && confinedMovePath(base, move.second);
             const bool privatePair = confinedPrivateMovePath(privateRoot, move.first)

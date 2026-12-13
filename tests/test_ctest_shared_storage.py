@@ -4,6 +4,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SINGLE = ('legacyClassificationsAreIsolatedWithoutMergingUnknownFiles', 'replacedExternalFileDoesNotInheritLegacyClassification', 'stalePrivateClassificationDoesNotAttachToAReusedPath', 'directorySearchAndTypeSortUseCurrentOptions', 'modelDirectoryHidesAttachedCompanionsInLiveAndCachedRows', 'replicaModelDirectoryHidesCompanionsWithoutDownloading', 'replicaModelTreeNavigatesCatalogDirectoriesWithoutDownloading', 'replicaModelTreeRejectsDeletedAndRedirectedFolders', 'replicaModelTreeRechecksDeletedDescendantsBeforeOpening', 'staleDirectorySnapshotNeverExposesProviderMetadata', 'daemonInventoryRestoresBeforeLiveValidation', 'modelInventoryExcludesOnnxAndKeepsGguf', 'fileInformationExposesProviderPresentationAndClassification', 'externalFilesReceiveProviderDetailsAndPreviewWithoutAnAppSave', 'generatedPngPublicationPreservesBytesAndRejectsCollisionsAndRedirects', 'runtimePathsStayInsideTheSelectedPackageAndCreateOnlyOnRequest', 'cachedDirectorySnapshotIsReconciledBeforeOpening', 'generationInventoryReconcilesAuthorityAndPreservesReplicas', 'originalModelFilesRemainVisibleWithAPartialCatalogAndNoRegisteredHost', 'localModelReferenceRemainsStableWhileProviderPublishesPreviews', 'modelTypesMatchPhysicalFoldersAndRemoteCatalog', 'directoryRefreshPublishesOnlyTheChangedRows', 'hostListingsFollowDeletionBeforeTheCatalogCatchesUp', 'largeDirectoryRefreshReturnsBeforeReadingTheStorageMap', 'largeReplicaModelTreeListsOneCategoryWithoutOpeningPayloads', 'directoryListsRemoteObjectsAndOpensOnlyCompletePayloads', 'navigationDiscardsAStaleDirectoryRead', 'modelCardsCreateOnlyTheSelectedDownloadRequest', 'missingModelPackageIsNotReportedReady', 'remoteModelCatalogDoesNotCreatePayloads', 'defaultSelectionFollowsHostAdoptionAndConsumersWaitForReadiness', 'rejectsSavedImageSettingsWithoutChangingFilesOrConfiguration', 'rejectsMisplacedContainersWithoutReplacingSharedSettings', 'nativePathsSupportOrdinaryFilesInEverySection', 'nativePathsRejectTraversalAndRedirection', 'pinnedStorageRejectsRootRedirectAndIdentityReplacement', 'appsDiscoverTheSameDriveAndCannotSilentlySwitchIdentity', 'referencesResolveOnlyWithinTheSameModelsArea', 'privateOutputDirectoriesRejectRedirection')
+SINGLE += ('legacyClassificationMustMatchItsCatalogBeforeReadOrRecord', 'reconcilePreservesAConflictingPrivateClassification', 'freshStorageDoesNotAdoptUnverifiedAdjacentClassifications', 'reconcilePreservesAConflictingAdjacentClassification')
 ROWS = (
     "emptyModelCategoriesAppearInLocalAndReplicaListings:local",
     "emptyModelCategoriesAppearInLocalAndReplicaListings:replica",
@@ -36,6 +37,10 @@ class SharedStorageCTestContract(unittest.TestCase):
             self.assertFalse("Qt6::Test" in text, f"QtTest link remains in {filename}")
             self.assertFalse(re.search(r"find_package\(Qt6[^\n]*COMPONENTS[^\n]*\bTest\b", text), f"QtTest package remains in {filename}")
         self.assertIn("iiSocietyContainer.shared_storage_model_contract", (ROOT / "CMakeLists.txt").read_text())
+        self.assertIn("iiSocietyContainer.legacy_classification_integrity", (ROOT / "CMakeLists.txt").read_text())
+        self.assertIn("iiSocietyContainer.legacy_reconciliation_integrity", (ROOT / "CMakeLists.txt").read_text())
+        self.assertIn("iiSocietyContainer.legacy_adjacent_integrity", (ROOT / "CMakeLists.txt").read_text())
+        self.assertIn("iiSocietyContainer.fresh_classification_integrity", (ROOT / "CMakeLists.txt").read_text())
 
 if __name__ == "__main__":
     unittest.main()

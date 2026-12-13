@@ -278,7 +278,7 @@ void publishCopiedClassificationsImpl(const SocietyDrive &drive,const QList<QPai
         auto target=FileRepository::classificationDirectory(root,storeSectionKey(*section).toStdString())/
                     nativeAsset.lexically_relative(sectionRoot);
         target += ".iisacc.json";
-        const auto targetString=QString::fromStdU16String(target.u16string());
+        const auto targetString=QDir::fromNativeSeparators(QString::fromStdU16String(target.u16string()));
         const auto member=std::find_if(group.begin(),group.end(),[&](const auto &item){return item.second==targetString;});
         if (member==group.end()) continue;
         if (drive.sectionForPath(asset.first)) {

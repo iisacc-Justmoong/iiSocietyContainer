@@ -115,6 +115,11 @@ endif()
 
 
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(iiSocietyContainerClassificationReconciliationTests tests/classification_reconciliation.cpp)
+    target_link_libraries(iiSocietyContainerClassificationReconciliationTests PRIVATE iiSocietyContainer::FileTree)
+    add_test(NAME iiSocietyContainer.native_classification_reconciliation COMMAND ${_society_test_runner}
+        $<TARGET_FILE:iiSocietyContainerClassificationReconciliationTests> @WORK@)
+    set_tests_properties(iiSocietyContainer.native_classification_reconciliation PROPERTIES TIMEOUT 120)
     add_executable(iiSocietyContainerSpaceStoreTests tests/space_store.cpp)
     target_link_libraries(iiSocietyContainerSpaceStoreTests PRIVATE iiSocietyContainer::FileTree)
     add_test(NAME iiSocietyContainer.space_store COMMAND ${_society_test_runner}

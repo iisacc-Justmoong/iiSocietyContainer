@@ -112,6 +112,9 @@ public:
         CTEST_CHECK(fixture.isValid());
         const auto drive = SocietyDrive::create(fixture.path()); CTEST_CHECK(drive);
         const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+        // Exercise an existing legacy object store; new containers no longer
+        // create one merely because background reconciliation is requested.
+        { const auto repository = storage->fileRepository(); CTEST_CHECK(repository); }
         write(fixture.filePath("Files/known.txt"), "known");
         {
             iiFileProvider::FileCatalog old(std::filesystem::path(fixture.filePath("Files").toStdU16String()));
@@ -155,6 +158,7 @@ public:
         CTEST_CHECK(fixture.isValid());
         CTEST_CHECK(SocietyDrive::create(fixture.path()));
         const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+        { const auto repository = storage->fileRepository(); CTEST_CHECK(repository); }
         const auto asset = fixture.filePath("Files/asset.txt");
         write(asset, "original");
         {
@@ -198,6 +202,7 @@ public:
         QTemporaryDir fixture(QDir::current().filePath("classification-reused-XXXXXX.societycontainer"));
         CTEST_CHECK(fixture.isValid()); CTEST_CHECK(SocietyDrive::create(fixture.path()));
         const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+        { const auto repository = storage->fileRepository(); CTEST_CHECK(repository); }
         const auto oldPath = fixture.filePath("Files/old.txt");
         const auto movedPath = fixture.filePath("Files/moved.txt");
         write(oldPath, "original object");
@@ -219,15 +224,117 @@ public:
         CTEST_COMPARE(movedInfo.value("classification").toObject().value("metadata").toObject().value("title").toString(),
                  QStringLiteral("Original private title"));
     }
+    void reconcilePreservesAConflictingPrivateClassification() {
+        QTemporaryDir fixture(QDir::current().filePath("classification-reconcile-conflict-XXXXXX.societycontainer"));
+        CTEST_CHECK(fixture.isValid()); CTEST_CHECK(SocietyDrive::create(fixture.path()));
+        const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+        { const auto repository = storage->fileRepository(); CTEST_CHECK(repository); }
+        const auto asset = fixture.filePath("Files/document.txt");
+        const auto sidecar = fixture.filePath(".society-runtime/classifications/files/document.txt.iisacc.json");
+        write(asset, "original payload");
+        {
+            const auto root = std::filesystem::path(fixture.path().toStdU16String());
+            iiFileProvider::FileCatalog catalog(root / "Files", iiFileProvider::FileCatalog::Access::Create,
+                                               FileRepository::classificationDirectory(root, "files"));
+            iiFileProvider::FileMetadata metadata; metadata.title = "Verified title";
+            CTEST_CHECK(catalog.registerFile("document.txt", metadata).metadataWritten);
+        }
+        QFile original(sidecar); CTEST_CHECK(original.open(QIODevice::ReadOnly));
+        auto forged = QJsonDocument::fromJson(original.readAll()).object(); original.close();
+        auto metadata = forged.value("metadata").toObject(); metadata.insert("title", "Unverified title");
+        forged.insert("metadata", metadata);
+        const auto altered = QJsonDocument(forged).toJson(QJsonDocument::Compact);
+        write(sidecar, altered);
+        // A changed payload forces catalog publication if the conflict is missed.
+        write(asset, "updated payload");
+        QString error;
+        CTEST_CHECK(!storage->reconcileFiles(&error)); CTEST_CHECK(!error.isEmpty());
+        QFile preserved(sidecar); CTEST_CHECK(preserved.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(preserved.readAll(), altered);
+        CTEST_COMPARE(iiFileProvider::native::File::read(std::filesystem::path(asset.toStdU16String())),
+                      std::string("updated payload"));
+    }
+    void freshStorageDoesNotAdoptUnverifiedAdjacentClassifications() {
+        QTemporaryDir fixture(QDir::current().filePath("classification-unowned-XXXXXX.societycontainer"));
+        CTEST_CHECK(fixture.isValid()); CTEST_CHECK(SocietyDrive::create(fixture.path()));
+        const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+        const auto asset = fixture.filePath("Files/unindexed.txt");
+        const auto sidecar = asset + ".iisacc.json";
+        const auto orphan = fixture.filePath("Files/orphan.txt.iisacc.json");
+        const QByteArray foreign = "{\"format\":\"iiFileProvider.Metadata\",\"schema\":1,"
+            "\"fileKey\":\"file-0123456789abcdef0123456789abcdef\",\"revision\":1,"
+            "\"metadata\":{\"title\":\"Unverified title\"},\"collections\":[]}";
+        write(asset, "unindexed payload"); write(sidecar, foreign); write(orphan, "unrecognized bytes");
+        (void)iiFileProvider::native::Presentation::prepare(std::filesystem::path(asset.toStdU16String()));
+        QString error;
+        CTEST_CHECK_MESSAGE(storage->reconcileFiles(&error), qPrintable(error));
+        const auto root = std::filesystem::path(fixture.path().toStdU16String());
+        CTEST_CHECK(!std::filesystem::exists(FileRepository::packagePath(root) / "objects.sqlite3"));
+        QFile original(sidecar); CTEST_CHECK(original.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(original.readAll(), foreign); original.close();
+        QFile unknown(orphan); CTEST_CHECK(unknown.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(unknown.readAll(), QByteArray("unrecognized bytes")); unknown.close();
+        const auto info = storage->fileInformation(StoreSection::Files, "unindexed.txt", &error);
+        CTEST_CHECK_MESSAGE(!info.isEmpty(), qPrintable(error));
+        CTEST_COMPARE(info.value("classification").toObject().value("status").toString(), QStringLiteral("invalid"));
+        CTEST_CHECK(!storage->recordFile(StoreSection::Files, "unindexed.txt", &error));
+        CTEST_CHECK(!error.isEmpty());
+        CTEST_CHECK(original.open(QIODevice::ReadOnly)); CTEST_COMPARE(original.readAll(), foreign); original.close();
+        CTEST_COMPARE(iiFileProvider::native::File::read(std::filesystem::path(asset.toStdU16String())),
+                      std::string("unindexed payload"));
+        iiFileProvider::native::Presentation::cancelPending(root);
+    }
+    void reconcilePreservesAConflictingAdjacentClassification() {
+        QTemporaryDir fixture(QDir::current().filePath("adjacent-classification-conflict-XXXXXX.societycontainer"));
+        CTEST_CHECK(fixture.isValid()); CTEST_CHECK(SocietyDrive::create(fixture.path()));
+        const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+        { const auto repository = storage->fileRepository(); CTEST_CHECK(repository); }
+        const auto asset = fixture.filePath("Files/document.txt"); const auto sidecar = asset + ".iisacc.json";
+        write(asset, "original payload");
+        {
+            iiFileProvider::FileCatalog catalog(std::filesystem::path(fixture.filePath("Files").toStdU16String()));
+            iiFileProvider::FileMetadata metadata; metadata.title = "Verified title";
+            CTEST_CHECK(catalog.registerFile("document.txt", metadata).metadataWritten);
+        }
+        QFile original(sidecar); CTEST_CHECK(original.open(QIODevice::ReadOnly));
+        auto forged = QJsonDocument::fromJson(original.readAll()).object(); original.close();
+        auto metadata = forged.value("metadata").toObject(); metadata.insert("title", "Unverified title");
+        forged.insert("metadata", metadata);
+        const auto altered = QJsonDocument(forged).toJson(QJsonDocument::Compact);
+        write(sidecar, altered);
+        QString error;
+        CTEST_CHECK(!storage->reconcileFiles(&error)); CTEST_CHECK(!error.isEmpty());
+        bool preserved = false;
+        if (original.open(QIODevice::ReadOnly)) { preserved = original.readAll() == altered; original.close(); }
+        const QDir unresolved(fixture.filePath(".society-runtime/classifications/unresolved"));
+        for (const auto &name : unresolved.entryList(QDir::Files)) {
+            QFile saved(unresolved.filePath(name)); CTEST_CHECK(saved.open(QIODevice::ReadOnly));
+            preserved |= saved.readAll() == altered;
+        }
+        CTEST_CHECK(preserved);
+        CTEST_COMPARE(iiFileProvider::native::File::read(std::filesystem::path(asset.toStdU16String())),
+                      std::string("original payload"));
+        const auto info = storage->fileInformation(StoreSection::Files, "document.txt", &error);
+        CTEST_CHECK_MESSAGE(!info.isEmpty(), qPrintable(error));
+        CTEST_CHECK(info.value("classification").toObject().value("metadata").toObject().value("title").toString()
+                    != QStringLiteral("Unverified title"));
+    }
     void directorySearchAndTypeSortUseCurrentOptions() {
         QTemporaryDir fixture(QDir::current().filePath("directory-search-XXXXXX.societycontainer"));
         CTEST_CHECK(fixture.isValid());
         const auto drive=SocietyDrive::create(fixture.path()); CTEST_CHECK(drive);
         const auto folder=fixture.filePath("Files");
+#ifdef Q_OS_WIN
+        const auto literalName=QStringLiteral("Draft[.txt");
+        const auto literalQuery=QStringLiteral("[");
+#else
+        const auto literalName=QStringLiteral("Draft*.txt");
+        const auto literalQuery=QStringLiteral("*");
+#endif
         CTEST_CHECK(QDir().mkdir(QDir(folder).filePath("Alpha folder")));
         write(QDir(folder).filePath("alpha.png"),"image");
         write(QDir(folder).filePath("Beta.json"),"json");
-        write(QDir(folder).filePath("Draft*.txt"),"text");
+        write(QDir(folder).filePath(literalName),"text");
         StorageDirectoryModel model; model.setFolder(QUrl::fromLocalFile(folder));
         CTEST_WAIT_COMPARE_TIMEOUT(model.status(),StorageDirectoryModel::Ready,30000);
         CTEST_COMPARE(model.rowCount(),4);
@@ -235,15 +342,15 @@ public:
         CTEST_WAIT_COMPARE_TIMEOUT(model.rowCount(),2,30000);
         CTEST_COMPARE(model.get(0,"fileName").toString(),QStringLiteral("Alpha folder"));
         CTEST_COMPARE(model.get(1,"fileName").toString(),QStringLiteral("alpha.png"));
-        CTEST_CHECK(model.setProperty("searchText",QStringLiteral("*")));
+        CTEST_CHECK(model.setProperty("searchText",literalQuery));
         CTEST_WAIT_COMPARE_TIMEOUT(model.rowCount(),1,30000);
-        CTEST_COMPARE(model.get(0,"fileName").toString(),QStringLiteral("Draft*.txt"));
+        CTEST_COMPARE(model.get(0,"fileName").toString(),literalName);
         CTEST_CHECK(model.setProperty("searchText",QString()));
         CTEST_CHECK(model.setProperty("sortField",int(StorageDirectoryModel::Type)));
         CTEST_WAIT_COMPARE_TIMEOUT(model.rowCount(),4,30000);
         CTEST_WAIT_COMPARE_TIMEOUT(model.get(1,"fileName").toString(),QStringLiteral("Beta.json"),30000);
         CTEST_COMPARE(model.get(2,"fileName").toString(),QStringLiteral("alpha.png"));
-        CTEST_COMPARE(model.get(3,"fileName").toString(),QStringLiteral("Draft*.txt"));
+        CTEST_COMPARE(model.get(3,"fileName").toString(),literalName);
     }
     void modelDirectoryHidesAttachedCompanionsInLiveAndCachedRows() {
         QTemporaryDir fixture(QDir::current().filePath("model-tree-XXXXXX.societycontainer"));
@@ -614,6 +721,65 @@ public:
         CTEST_COMPARE(replacement.value("classification").toObject().value("status").toString(),QStringLiteral("invalid"));
         CTEST_COMPARE(iiFileProvider::native::File::read(native),std::string("different replacement"));
         iiFileProvider::native::Presentation::cancelPending(root);
+    }
+    void legacyClassificationMustMatchItsCatalogBeforeReadOrRecord() {
+        for (const bool privateDocument : {false, true}) {
+            QTemporaryDir fixture(QDir::current().filePath("classification-integrity-XXXXXX.societycontainer"));
+            CTEST_CHECK(fixture.isValid()); CTEST_CHECK(SocietyDrive::create(fixture.path()));
+            const auto storage = SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+            const auto root = std::filesystem::path(fixture.filePath("Files").toStdU16String());
+            const auto container = std::filesystem::path(fixture.path().toStdU16String());
+            const auto privateRoot = FileRepository::classificationDirectory(container, "files");
+            iiFileProvider::FileCatalog catalog(root, iiFileProvider::FileCatalog::Access::Create,
+                                               privateDocument ? privateRoot : std::filesystem::path{});
+            iiFileProvider::FileMetadata annotation; annotation.title = "Trusted title";
+            annotation.collections = {catalog.createCollection("Trusted collection").key};
+            const std::string payload = "preserve the original file";
+            const auto created = catalog.createFile("asset.txt",
+                {reinterpret_cast<const std::byte *>(payload.data()), payload.size()}, annotation);
+            CTEST_CHECK(created.metadataWritten);
+            const auto sidecar = privateDocument
+                ? fixture.filePath(".society-runtime/classifications/files/asset.txt.iisacc.json")
+                : fixture.filePath("Files/asset.txt.iisacc.json");
+            const auto readBytes = [&](const QString &path) {
+                QFile file(path); CTEST_CHECK(file.open(QIODevice::ReadOnly)); return file.readAll();
+            };
+            const auto original = readBytes(sidecar);
+            const auto trusted = QJsonDocument::fromJson(original).object();
+            CTEST_CHECK(!trusted.isEmpty()); CTEST_CHECK(!trusted.value("collections").toArray().isEmpty());
+            QString error;
+            const auto inspect = [&] {
+                const auto result = storage->fileInformation(StoreSection::Files, "asset.txt", &error);
+                CTEST_CHECK_MESSAGE(!result.isEmpty(), qPrintable(error));
+                return result.value("classification").toObject();
+            };
+            CTEST_COMPARE(inspect().value("status").toString(), QStringLiteral("ready"));
+            CTEST_COMPARE(inspect().value("metadata").toObject().value("title").toString(), QStringLiteral("Trusted title"));
+            for (int alteration = 0; alteration < 3; ++alteration) {
+                auto forged = trusted;
+                if (alteration == 0) {
+                    auto metadata = forged.value("metadata").toObject();
+                    metadata.insert("title", "Unverified title"); forged.insert("metadata", metadata);
+                } else if (alteration == 1) {
+                    forged.insert("revision", forged.value("revision").toInt() + 1);
+                } else {
+                    auto collections = forged.value("collections").toArray();
+                    auto collection = collections.first().toObject(); collection.insert("name", "Unverified collection");
+                    collections.replace(0, collection); forged.insert("collections", collections);
+                }
+                const auto altered = QJsonDocument(forged).toJson(QJsonDocument::Compact);
+                write(sidecar, altered);
+                CTEST_COMPARE(inspect().value("status").toString(), QStringLiteral("invalid"));
+                CTEST_CHECK(!storage->recordFile(StoreSection::Files, "asset.txt", &error));
+                CTEST_CHECK(!error.isEmpty());
+                CTEST_COMPARE(readBytes(sidecar), altered);
+                CTEST_COMPARE(iiFileProvider::native::File::read(root / "asset.txt"), payload);
+                write(sidecar, original);
+                CTEST_COMPARE(inspect().value("status").toString(), QStringLiteral("ready"));
+            }
+            CTEST_CHECK_MESSAGE(storage->recordFile(StoreSection::Files, "asset.txt", &error), qPrintable(error));
+            iiFileProvider::native::Presentation::cancelPending(container);
+        }
     }
     void fileInformationExposesProviderPresentationAndClassification() {
         QTemporaryDir fixture(QDir::current().filePath("rich-information-XXXXXX.societycontainer")); CTEST_CHECK(fixture.isValid());
@@ -1612,6 +1778,9 @@ int main(int argc, char** argv)
     runner.run("legacyClassificationsAreIsolatedWithoutMergingUnknownFiles", [&] { scoped([&] { tests.legacyClassificationsAreIsolatedWithoutMergingUnknownFiles(); }); });
     runner.run("replacedExternalFileDoesNotInheritLegacyClassification", [&] { scoped([&] { tests.replacedExternalFileDoesNotInheritLegacyClassification(); }); });
     runner.run("stalePrivateClassificationDoesNotAttachToAReusedPath", [&] { scoped([&] { tests.stalePrivateClassificationDoesNotAttachToAReusedPath(); }); });
+    runner.run("reconcilePreservesAConflictingPrivateClassification", [&] { scoped([&] { tests.reconcilePreservesAConflictingPrivateClassification(); }); });
+    runner.run("freshStorageDoesNotAdoptUnverifiedAdjacentClassifications", [&] { scoped([&] { tests.freshStorageDoesNotAdoptUnverifiedAdjacentClassifications(); }); });
+    runner.run("reconcilePreservesAConflictingAdjacentClassification", [&] { scoped([&] { tests.reconcilePreservesAConflictingAdjacentClassification(); }); });
     runner.run("directorySearchAndTypeSortUseCurrentOptions", [&] { scoped([&] { tests.directorySearchAndTypeSortUseCurrentOptions(); }); });
     runner.run("modelDirectoryHidesAttachedCompanionsInLiveAndCachedRows", [&] { scoped([&] { tests.modelDirectoryHidesAttachedCompanionsInLiveAndCachedRows(); }); });
     runner.run("replicaModelDirectoryHidesCompanionsWithoutDownloading", [&] { scoped([&] { tests.replicaModelDirectoryHidesCompanionsWithoutDownloading(); }); });
@@ -1622,6 +1791,7 @@ int main(int argc, char** argv)
     runner.run("daemonInventoryRestoresBeforeLiveValidation", [&] { scoped([&] { tests.daemonInventoryRestoresBeforeLiveValidation(); }); });
     runner.run("modelInventoryExcludesOnnxAndKeepsGguf", [&] { scoped([&] { tests.modelInventoryExcludesOnnxAndKeepsGguf(); }); });
     runner.run("fileInformationLoadsDirectoryMetadataOnlyWhenRequested", [&] { scoped([&] { tests.fileInformationLoadsDirectoryMetadataOnlyWhenRequested(); }); });
+    runner.run("legacyClassificationMustMatchItsCatalogBeforeReadOrRecord", [&] { scoped([&] { tests.legacyClassificationMustMatchItsCatalogBeforeReadOrRecord(); }); });
     runner.run("fileInformationExposesProviderPresentationAndClassification", [&] { scoped([&] { tests.fileInformationExposesProviderPresentationAndClassification(); }); });
     runner.run("externalFilesReceiveProviderDetailsAndPreviewWithoutAnAppSave", [&] { scoped([&] { tests.externalFilesReceiveProviderDetailsAndPreviewWithoutAnAppSave(); }); });
     runner.run("generatedPngPublicationPreservesBytesAndRejectsCollisionsAndRedirects", [&] { scoped([&] { tests.generatedPngPublicationPreservesBytesAndRejectsCollisionsAndRedirects(); }); });

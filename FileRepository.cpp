@@ -9,6 +9,7 @@
 #include <iiFileProviderNative.h>
 #include <iiFileProviderNativeDevice.h>
 #include <iiFileProviderPresentation.h>
+#include <iiJson/Json.h>
 #include <sqlite3.h>
 #include <algorithm>
 #include <array>
@@ -851,11 +852,28 @@ FileReconciliation FileRepository::reconcile(std::stop_token stop) {
                 (extension == ".safetensors" || extension == ".safetensor" || extension == ".gguf" || extension == ".iildmodel");
             const auto verifyClassification = [&] {
                 auto &catalog = d->catalog(part.key);
-                const auto ownerKey = FileCatalog::classificationOwnerAt(d->path(path), catalog.metadataPath(relative));
-                if (ownerKey.empty()) return;
-                const auto owner = catalog.lookup(ownerKey);
-                if (!owner || !catalog.matchesIdentity(ownerKey, relative))
-                    fail("private classification owner cannot be verified for " + path);
+                const auto asset = d->path(path);
+                auto adjacent = asset; adjacent += ".iisacc.json";
+                for (const auto &document : std::array{catalog.metadataPath(relative), adjacent}) {
+                    const auto suppliedText = FileCatalog::classificationDocumentAt(asset, document);
+                    if (suppliedText.empty()) continue;
+                    const auto supplied = ii::json::parse(suppliedText);
+                    if (!supplied) fail("classification is invalid for " + path);
+                    const auto key = supplied->find("fileKey");
+                    if (!key) fail("classification owner is missing for " + path);
+                    const auto ownerKey = key->get().get<std::string>();
+                    if (!ownerKey) fail("classification owner is invalid for " + path);
+                    const auto owner = catalog.lookup(ownerKey->get());
+                    if (!owner || !catalog.matchesIdentity(ownerKey->get(), relative))
+                        fail("classification owner cannot be verified for " + path);
+                    const auto expected = ii::json::parse(catalog.metadataDocument(ownerKey->get()));
+                    if (!expected) fail("catalog classification is invalid for " + path);
+                    for (const auto name : {"fileKey", "revision", "metadata", "collections"}) {
+                        const auto actualValue = supplied->find(name), expectedValue = expected->find(name);
+                        if (!actualValue || !expectedValue || actualValue->get() != expectedValue->get())
+                            fail("classification differs from its catalog owner for " + path);
+                    }
+                }
             };
             perform([&](std::stop_token token) {
                 // A foreground rename can remove this candidate while intake
@@ -867,8 +885,8 @@ FileReconciliation FileRepository::reconcile(std::stop_token stop) {
                 auto &catalog = d->catalog(part.key);
                 auto previous = catalog.lookupPath(relative);
                 if (!previous) previous=catalog.lookupIdentity(relative);
-                if (!previous) return;
                 verifyClassification();
+                if (!previous) return;
                 if (previous && !catalog.matchesIdentity(previous->key, relative))
                     fail("catalog identity conflict; resolve the existing entry before indexing");
                 const auto registration = catalog.registerFile(relative);

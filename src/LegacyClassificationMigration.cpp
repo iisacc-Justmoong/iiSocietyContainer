@@ -155,6 +155,15 @@ QStringList isolateLegacyClassifications(const SocietyDrive &drive, std::stop_to
                             if (!old) throw std::runtime_error("The classification owner has no verified catalog identity.");
                             if (target.isFile()) (void)catalog->read(old->key, 0, 1);
                             else if (target.isDir()) (void)catalog->resolvePackage(old->key);
+                            const auto supplied = QJsonDocument::fromJson(QByteArray::fromStdString(
+                                iiFileProvider::FileCatalog::classificationDocumentAt(nativePath(asset), nativePath(source)))).object();
+                            const auto expected = QJsonDocument::fromJson(QByteArray::fromStdString(
+                                catalog->metadataDocument(old->key))).object();
+                            if (supplied.value("fileKey") != expected.value("fileKey") ||
+                                supplied.value("revision") != expected.value("revision") ||
+                                supplied.value("metadata") != expected.value("metadata") ||
+                                supplied.value("collections") != expected.value("collections"))
+                                throw std::runtime_error("The classification differs from its verified catalog owner.");
                             iiFileProvider::MetadataWrite result;
                             if (target.isFile()) result = catalog->registerFile(relative.toUtf8().toStdString());
                             else if (target.isDir() && target.suffix().compare("iiproject", Qt::CaseInsensitive) == 0)
