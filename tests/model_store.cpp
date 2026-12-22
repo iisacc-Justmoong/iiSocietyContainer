@@ -1,5 +1,6 @@
 #include "SymbolicLink.h"
 #include "ModelStore.h"
+#include "LegacyObjectFixture.h"
 #include "SharedStorage.h"
 #include "FileRepository.h"
 #include <FileCatalog.h>
@@ -48,7 +49,7 @@ void seedLegacyModel(const SharedStorage &storage, const QString &root, const QS
     CTEST_CHECK(iiFileProvider::native::Presentation::waitForIdle(std::chrono::seconds(10)));
     auto repository = storage.fileRepository();
     const auto logical = std::string("models/") + relative.toUtf8().toStdString();
-    (void)repository->objects().importDocument(nativeModel, logical,
+    (void)legacyObjectFixtureWriter(*repository)->importDocument(nativeModel, logical,
         {QFileInfo(relative).fileName().toUtf8().toStdString()}, repository->sessionKey());
     (void)repository->observe(logical);
 }

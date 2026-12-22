@@ -57,6 +57,12 @@ find_package(Threads REQUIRED)
 find_package(iiFileProviderTemporary CONFIG REQUIRED)
 
 set(_library_type SHARED)
+# Native interfaces remain shared. iOS Qt adapters join the application's
+# static Qt runtime instead of each embedding an independent copy.
+set(_qt_library_type ${_library_type})
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(_qt_library_type STATIC)
+endif()
 if(EMSCRIPTEN)
     set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS TRUE)
 endif()
@@ -71,7 +77,7 @@ find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Core)
 find_package(iiFileProvider 0.7.1 CONFIG REQUIRED HINTS "$ENV{IIFILEPROVIDER_PREFIX}" "$ENV{HOME}/.local/SDK/iiFileProvider")
 find_package(iiJob 0.1 CONFIG REQUIRED HINTS "$ENV{HOME}/.local/SDK/iiJob")
 
-add_library(iiSocietyContainer ${_library_type} iiSocietyContainer.h iiSocietyContainer.cpp Container.h Container.cpp DiskImage.h
+add_library(iiSocietyContainer ${_qt_library_type} iiSocietyContainer.h iiSocietyContainer.cpp Container.h Container.cpp DiskImage.h
         iiSocietyContainerExport.h
         SocietyDrive.h SocietyDrive.cpp
         FilesView.h FilesView.cpp
@@ -122,8 +128,9 @@ add_library(iiSocietyContainer ${_library_type} iiSocietyContainer.h iiSocietyCo
 target_sources(iiSocietyContainer PRIVATE src/Storage/ApplicationStorage.h src/Storage/ApplicationStorage.cpp)
 install(FILES src/Storage/ApplicationStorage.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 add_library(iiSocietyContainer::iiSocietyContainer ALIAS iiSocietyContainer)
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set_target_properties(iiSocietyContainer PROPERTIES FRAMEWORK TRUE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND _qt_library_type STREQUAL "SHARED")
+    set_target_properties(iiSocietyContainer PROPERTIES FRAMEWORK TRUE
+        MACOSX_FRAMEWORK_IDENTIFIER "com.iisacc.iiSocietyContainer")
 elseif(EMSCRIPTEN)
     target_compile_options(iiSocietyContainer PRIVATE -fPIC)
     target_link_options(iiSocietyContainer PRIVATE -sSIDE_MODULE=1)
@@ -132,7 +139,8 @@ if(ANDROID)
     target_sources(iiSocietyContainer PRIVATE platform/android/AndroidStorage.cpp platform/android/AndroidStorage.h)
 endif()
 if(APPLE)
-    target_sources(iiSocietyContainer PRIVATE platform/apple/SharedStorageLocation.mm)
+    target_sources(iiSocietyContainer PRIVATE platform/apple/SharedStorageLocation.mm
+        platform/apple/CanonicalGroupRoot.cpp platform/apple/CanonicalGroupRoot.h)
     target_link_libraries(iiSocietyContainer PRIVATE "-framework Foundation" "-framework Security")
     set_source_files_properties(platform/apple/SharedStorageLocation.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     set_target_properties(iiSocietyContainer PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)
@@ -184,9 +192,10 @@ if(IISOCIETYCONTAINER_BUILD_GUI)
             endforeach()
         endforeach()
     endif()
-    add_library(iiSocietyContainerSharing ${_library_type} FileActions.h FileActions.cpp)
-    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-        set_target_properties(iiSocietyContainerSharing PROPERTIES FRAMEWORK TRUE)
+    add_library(iiSocietyContainerSharing ${_qt_library_type} FileActions.h FileActions.cpp)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND _qt_library_type STREQUAL "SHARED")
+        set_target_properties(iiSocietyContainerSharing PROPERTIES FRAMEWORK TRUE
+            MACOSX_FRAMEWORK_IDENTIFIER "com.iisacc.iiSocietyContainerSharing")
     elseif(EMSCRIPTEN)
         target_compile_options(iiSocietyContainerSharing PRIVATE -fPIC)
         target_link_options(iiSocietyContainerSharing PRIVATE -sSIDE_MODULE=1)
@@ -209,12 +218,13 @@ if(IISOCIETYCONTAINER_BUILD_GUI)
         file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/include/iiSocietyContainer/${_header}.h"
             CONTENT "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/Gui/${_header}.h\"\n")
     endforeach()
-    add_library(iiSocietyContainerGui ${_library_type}
+    add_library(iiSocietyContainerGui ${_qt_library_type}
         src/Gui/PreviewCache.h src/Gui/PreviewCache.cpp
         src/Gui/DashboardFiles.h src/Gui/DashboardFiles.cpp
         src/Gui/SocietyApplication.h src/Gui/SocietyApplication.cpp)
-    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-        set_target_properties(iiSocietyContainerGui PROPERTIES FRAMEWORK TRUE)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND _qt_library_type STREQUAL "SHARED")
+        set_target_properties(iiSocietyContainerGui PROPERTIES FRAMEWORK TRUE
+            MACOSX_FRAMEWORK_IDENTIFIER "com.iisacc.iiSocietyContainerGui")
     elseif(EMSCRIPTEN)
         target_compile_options(iiSocietyContainerGui PRIVATE -fPIC)
         target_link_options(iiSocietyContainerGui PRIVATE -sSIDE_MODULE=1)
@@ -227,7 +237,7 @@ if(IISOCIETYCONTAINER_BUILD_GUI)
     target_compile_definitions(iiSocietyContainerGui PRIVATE IISOCIETYCONTAINER_GUI_BUILD)
     target_link_libraries(iiSocietyContainerGui PUBLIC iiSocietyContainerSharing Qt6::Quick
         PRIVATE Qt6::Concurrent iiFileProvider::iiFileProvider iiFileProvider::Native)
-    if(APPLE AND _library_type STREQUAL "SHARED")
+    if(APPLE AND _qt_library_type STREQUAL "SHARED")
         target_link_options(iiSocietyContainerGui PRIVATE
             "LINKER:-reexport_library,$<TARGET_FILE:iiSocietyContainerSharing>")
     endif()
@@ -446,6 +456,21 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_executable(iiSocietyContainerInventoryIndexTests tests/inventory_index.cpp)
     target_link_libraries(iiSocietyContainerInventoryIndexTests PRIVATE iiSocietyContainer::FileTree)
     add_test(NAME iiSocietyContainer.inventory_index COMMAND ${_society_test_runner} $<TARGET_FILE:iiSocietyContainerInventoryIndexTests> @WORK@)
+    if(APPLE)
+        # Compile the real inventory implementation with a provider opener
+        # that fails. Its own SQLite connection must still support the complete
+        # inventory contract without obtaining a foreign provider's handle.
+        add_executable(iiSocietyContainerInventorySQLiteOwnershipTests
+            tests/inventory_index.cpp tests/inventory_sqlite_provider_guard.cpp src/Index/InventoryIndex.cpp)
+        target_compile_features(iiSocietyContainerInventorySQLiteOwnershipTests PRIVATE cxx_std_23)
+        target_link_libraries(iiSocietyContainerInventorySQLiteOwnershipTests PRIVATE
+            iiSocietyContainer::FileTree SQLite3::SQLite3)
+        add_test(NAME iiSocietyContainer.inventory_sqlite_ownership COMMAND ${_society_test_runner}
+            $<TARGET_FILE:iiSocietyContainerInventorySQLiteOwnershipTests> @WORK@)
+        add_test(NAME iiSocietyContainer.inventory_sqlite_symbols COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inventory_sqlite_owner.py"
+            "${CMAKE_NM}" "$<TARGET_FILE:iiSocietyContainerFileTree>")
+    endif()
     find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Concurrent)
     add_executable(iiSocietyContainerFileOperationsTests tests/file_operations.cpp src/ExclusiveRename.cpp src/AssetTransfer.cpp src/DeletedOrigins.cpp)
     target_link_libraries(iiSocietyContainerFileOperationsTests PRIVATE iiSocietyContainer::iiSocietyContainer)
@@ -540,6 +565,11 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_drive.py")
     add_executable(iiSocietyContainerSharedStorageTests tests/shared_storage.cpp)
     add_executable(iiSocietyContainerLogicalStorageTests tests/logical_storage.cpp)
+    add_executable(iiSocietyContainerCanonicalGroupRootTests tests/canonical_group_root.cpp
+        platform/apple/CanonicalGroupRoot.cpp)
+    target_link_libraries(iiSocietyContainerCanonicalGroupRootTests PRIVATE Qt6::Core)
+    add_test(NAME iiSocietyContainer.canonical_group_root COMMAND ${_society_test_runner}
+        $<TARGET_FILE:iiSocietyContainerCanonicalGroupRootTests>)
     if(IISOCIETYCONTAINER_BUILD_EXAMPLES)
         add_executable(iiSocietyContainerLogicalStorageExample example/logical_storage.cpp)
         target_link_libraries(iiSocietyContainerLogicalStorageExample PRIVATE iiSocietyContainer)
@@ -668,6 +698,26 @@ install(FILES src/Operations/FileJobService.h DESTINATION ${CMAKE_INSTALL_INCLUD
 install(FILES platform/android/AndroidStorage.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES src/Store/StoreSection.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/src/Store)
 install(FILES README.md docs/FileLoading.md DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyContainer COMPONENT Documentation)
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    foreach(_qt_target IN ITEMS iiSocietyContainer iiSocietyContainerSharing iiSocietyContainerGui)
+        if(TARGET "${_qt_target}")
+            add_test(NAME "${_qt_target}.ios_qt_static" COMMAND "${CMAKE_COMMAND}"
+                "-DTARGET_TYPE=$<TARGET_PROPERTY:${_qt_target},TYPE>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ios_qt_target_type.cmake")
+        endif()
+    endforeach()
+    foreach(_framework IN ITEMS iiSocietyContainer iiSocietyContainerFileTree
+            iiSocietyContainerMaintenance iiSocietyContainerSharing iiSocietyContainerGui)
+        if(TARGET "${_framework}")
+            get_target_property(_framework_type "${_framework}" TYPE)
+            if(_framework_type STREQUAL "SHARED_LIBRARY")
+                add_test(NAME "${_framework}.ios_framework_identifier" COMMAND "${CMAKE_COMMAND}"
+                    "-DBUNDLE=$<TARGET_BUNDLE_DIR:${_framework}>" "-DEXPECTED=com.iisacc.${_framework}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ios_framework_identifier.cmake")
+            endif()
+        endif()
+    endforeach()
+endif()
 if(BUILD_TESTING)
     add_test(NAME iiSocietyContainer.documentation_install COMMAND "${CMAKE_COMMAND}"
         "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"

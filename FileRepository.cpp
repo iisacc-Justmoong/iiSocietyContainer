@@ -319,6 +319,9 @@ public:
     Access access;
     std::function<bool()> available;
     std::unique_ptr<ObjectStore> store;
+    // The public compatibility facade may inspect legacy history, but must
+    // never expose the writable store's payload-ingestion entry points.
+    std::unique_ptr<ObjectStore> publicStore;
     std::unique_ptr<OntologyFileSystem> graph;
     mutable std::map<std::string, std::unique_ptr<FileCatalog>> catalogs;
     std::string session;
@@ -1223,7 +1226,13 @@ FilePage FileRepository::search(const std::string &section, const FileFilter &fi
     });
     d->check(); return page;
 }
-ObjectStore &FileRepository::objects() { d->check(); return *d->store; }
+ObjectStore &FileRepository::objects() {
+    d->check();
+    if(d->access==Access::ReadOnly)return *d->store;
+    if(!d->publicStore)
+        d->publicStore=std::make_unique<ObjectStore>(d->directory,d->store->containerKey(),Access::ReadOnly);
+    return *d->publicStore;
+}
 OntologyFileSystem &FileRepository::ontology() { d->check(); return *d->graph; }
 const std::string &FileRepository::sessionKey() { return d->begin(); }
 void FileRepository::endSession() { if (d && d->store && !d->session.empty()) { d->store->endSession(d->session); d->session.clear(); } }

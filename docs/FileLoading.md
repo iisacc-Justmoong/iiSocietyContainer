@@ -16,6 +16,9 @@ SHA-256이고 리비전은 크기·수정 시각·권한 등 메타데이터의 
 어느 값도 파일 내용의 해시라고 해석해서는 안 된다. 키는 이름이 바뀌면 바뀐다.
 최초 인덱스 생성 중 종료되어 빈 데이터베이스가 남으면 다음 게시에서 다시 초기화한다.
 대규모 영역을 기록하는 중에도 컨테이너 선택과 게시 취소 여부를 주기적으로 확인한다.
+인벤토리의 SQLite 연결은 FileTree에 연결된 SQLite 구현에서 열고 같은 구현의
+함수로 읽고 닫는다. 다른 프레임워크가 별도의 SQLite를 포함하더라도 그쪽에서
+만든 연결 포인터를 FileTree의 SQLite 함수에 넘기지 않는 것이 소유권 계약이다.
 
 로컬 원본의 `StorageDirectoryModel`은 이 인덱스를 먼저 읽어 정렬과 필터를
 적용한다. 데몬이 저장한 이미지 변경 토큰은 기존 프리뷰 제공자의 키로 사용할 수
@@ -78,7 +81,31 @@ ctest --test-dir build -R '^iiSocietyContainer[.](preview_cache|shared_storage|f
 
 회귀 검증은 프리뷰 우선 표시·원본 해시 추가·이미지/캔버스 렌더러·동시 요청·취소·손상 복구·리비전 무효화·캐시 경계·스냅샷 조정·파일 트리 링크 거부를 포함한다. GUI 클래스 변경 후에는 SDK와 소비자 테스트를 함께 다시 빌드해야 한다.
 
+2026-12-16 검증에서는 보존된 iOS `InventoryIndex.o`가 파일 제공자 프레임워크의
+연결 생성 함수를 참조하면서 FileTree 내부 SQLite의 처리 함수도 참조함을 확인했다.
+새 객체는 FileTree의 SQLite 연결 함수를 사용하며 새 iOS 프레임워크는 외부 연결
+생성 함수를 가져오지 않는다. 이전 iOS 아카이브와 기존 macOS 바이너리는 새 심볼
+검사에서 실패했고, 수정된 macOS의 연결 소유권·인벤토리·파일 트리·디렉터리
+저장소 회귀는 5건 통과했다. 연결 소유권 회귀는 외부 연결 생성 함수가 항상
+실패하는 격리 실행 파일에서 실제 인벤토리 게시·조회·변경·삭제를 검사한다.
+[이전 바이너리 검사](../build/inventory-sqlite-owner-red-20261216.log),
+[macOS 회귀](../build/inventory-sqlite-owner-regression-20261216.log),
+[iOS 객체 대조](../build/inventory-sqlite-ios-object-evidence-20261216.json)와
+[iOS 프레임워크 대조](../build/inventory-sqlite-ios-symbol-evidence-20261216.json)를 보존한다.
+
+첫 iOS SDK 구성은 빌더가 성공을 보고했지만 Qt의 누락된 FFmpeg 대상에 대한
+`CMake Error`를 기록했다. SDK 프레임워크용 재빌드는 Qt의 자동 플러그인·QML
+플러그인 검색을 명시적으로 끈 구성에서 이 오류 없이 완료했다. 플러그인 선택을
+포함한 소비 앱의 새 빌드나 iOS 기기 실행을 검증한 결과는 아니다.
+
 
 ## 문서 설치 경로
 
 유지하는 원본은 `docs/FileLoading.md`이다. 루트 `FileLoading.md`는 기존 경로를 위한 이동 안내이다. CMake의 Documentation 구성요소는 하위 원본 전체를 기존 설치 파일명 `share/iiSocietyContainer/FileLoading.md`로 배포한다. `iiSocietyContainer.documentation_install` 검사는 `build/documentation-install-test/`에 문서를 스테이징하고 원본과 설치 파일의 SHA-256을 비교한다.
+
+---
+수정: Codex (GPT-6) · 2026-12-16 05:51 KST · 인벤토리 SQLite 연결 소유권과 플랫폼별 검증 범위 기록
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-16T05:51:02+09:00 | 동일 SQLite 연결 소유권과 macOS 회귀·iOS 정적 대조 및 구성 경계를 기록한다.

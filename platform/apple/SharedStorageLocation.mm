@@ -1,6 +1,7 @@
 #include <QString>
 #include <iiFileProviderStorage.h>
 #include <QFileInfo>
+#include "CanonicalGroupRoot.h"
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 #include <TargetConditionals.h>
@@ -45,9 +46,12 @@ QString appleSharedApplicationGroupRoot(QString *error)
             if (error) *error = QStringLiteral("This app needs the Society App Group entitlement.");
             return {};
         }
-        const auto path = QString::fromNSString([[container URLByResolvingSymlinksInPath] path]);
-        const QFileInfo info(path);
-        if (!info.isDir() || info.isSymLink() || info.canonicalFilePath() != path) {
+        // Foundation's spelling need not match realpath/QFileInfo's canonical
+        // spelling on iOS. Inspect the OS-provided final item before resolving
+        // ancestor aliases, then use one verified spelling for confinement.
+        const auto supplied = QString::fromNSString([container path]);
+        const auto path = detail::canonicalGroupRoot(supplied);
+        if (path.isEmpty()) {
             if (error) *error = QStringLiteral("The shared application container is unavailable or redirected.");
             return {};
         }

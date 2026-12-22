@@ -1,4 +1,5 @@
 #include "FileRepository.h"
+#include "LegacyObjectFixture.h"
 #include <TemporaryLease.h>
 #include <iiFileProviderNative.h>
 #include <iiFileProviderPresentation.h>
@@ -43,7 +44,7 @@ int main(int argc, char **argv) try {
     FileRepository repository(root, "lock-fixture", sections);
     FileCatalog catalog(root/"Files",FileCatalog::Access::Create,FileRepository::classificationDirectory(root,"files"));
     check(catalog.registerFile("source.txt").metadataWritten,"classify old source fixture");
-    (void)repository.objects().importDocument(path,"files/source.txt",{"source.txt"},repository.sessionKey());
+    (void)legacyObjectFixtureWriter(repository)->importDocument(path,"files/source.txt",{"source.txt"},repository.sessionKey());
     const auto original = repository.observe("files/source.txt");
     const auto operations = FileRepository::packagePath(root, "lock-fixture") / "operations";
     // A foreground writer must be able to interrupt cooperative background
@@ -271,7 +272,7 @@ int main(int argc, char **argv) try {
     { native::OutputFile file(moveSource); file << "move without losing identity"; }
     check(native::Presentation::waitForIdle(10s), "move source presentation did not settle");
     check(catalog.registerFile("move.txt").metadataWritten,"classify old move fixture");
-    (void)repository.objects().importDocument(moveSource,"files/move.txt",{"move.txt"},repository.sessionKey());
+    (void)legacyObjectFixtureWriter(repository)->importDocument(moveSource,"files/move.txt",{"move.txt"},repository.sessionKey());
     const auto moving = repository.observe("files/move.txt");
     const auto originalRevision = repository.resource("files/move.txt")->contentRevision;
     native::Presentation::cancelPending(root / "Files");

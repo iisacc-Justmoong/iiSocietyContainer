@@ -120,7 +120,7 @@ public:
         std::size_t removed=0;
         try {
             for (const auto &item:m_items) {
-                if (!m_index->erase(item.first,item.second)) throw std::runtime_error("The indexed metadata disappeared.");
+                if (!m_index->prepareErasure(item.first,item.second)) throw std::runtime_error("The indexed metadata disappeared.");
                 ++removed;
             }
         } catch (...) {
@@ -134,6 +134,12 @@ public:
         if (!m_erased) return;
         for (const auto &item:m_items) m_index->put(item.first,item.second);
         m_erased=false;
+    }
+    /// Collect only prepared entries so all selected histories are finalized
+    /// together after their native assets have actually been removed.
+    void collectErasures(std::vector<iiFileProvider::DirectoryMetadataErasure> &entries) const {
+        if(!m_erased)return;
+        for(const auto &item:m_items)entries.push_back({item.first,item.second});
     }
 private:
     /// Read one exact owner-bound document before any filesystem mutation.
@@ -869,7 +875,15 @@ FileOperations::Result FileOperations::performImpl(Action action, const QString 
                 for (const auto &item:moves) {
                     const QFileInfo staged(item.second);
                     if (staged.isSymLink() || staged.isJunction() || (staged.exists() && !removeTree(item.second)))
-                        throw std::runtime_error((QStringLiteral("History was removed, but a staged asset remains at %1.").arg(item.second)).toStdString());
+                        throw std::runtime_error((QStringLiteral("A staged asset remains at %1; deletion requires reconciliation.").arg(item.second)).toStdString());
+                }
+                std::vector<iiFileProvider::DirectoryMetadataErasure> completed;
+                metadata.collectErasures(completed);
+                for(const auto &companion:companionMetadata)companion.first->collectErasures(completed);
+                if(!completed.empty()) {
+                    iiFileProvider::DirectoryMetadataIndex index(detail::nativePath(m_drive.rootPath()),
+                        iiFileProvider::DirectoryMetadataIndex::Access::ReadWrite);
+                    index.finalizeErasures(completed);
                 }
             };
             if (repository) repository->withExclusiveOperation(removeSelected);

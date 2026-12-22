@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/Models.md",
-    "sha256": "d1ef0600d67f821590223eb4ba4ace7056fb17a940d8e150feb794d5a06edf52",
-    "bytes": 32938,
-    "line_count": 297,
+    "sha256": "db6ba2c95a6bea98cab2deb8e0e378ea36231e283a1be2c3be2709415ece1c50",
+    "bytes": 33199,
+    "line_count": 304,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -612,11 +612,11 @@
       "raw": "\n"
     },
     {
-      "id": "b000071",
       "kind": "paragraph",
       "start_line": 195,
       "end_line": 195,
-      "raw": "`iiSocietyContainer.model_store`와 설치 소비자 `installed_models`는 23개 논리 유형과 필요시 생성, 신규·재사용·빈 정리의 미사용 폴더 생성 방지, 원본·부속 파일·기존 빈 폴더·UUID·9개 영역 보존, 레거시 레이아웃, 메타데이터·텐서 키·패키지·GGUF·문서 판정, 손상·크기 제한, 충돌, 반복 실행, 이전 참조와 동일 UUID 복제본, 취소·경계 위반을 검사한다. 실제 기기 간 전송 완료나 모델 추론 품질을 대신하는 검사는 아니다.\n"
+      "raw": "`iiSocietyContainer.model_store`와 설치 소비자 `installed_models`는 23개 유형 폴더의 생성과 누락된 폴더 복구, 읽기 전용 열기, 원본·부속 파일·기존 빈 폴더·UUID·9개 영역 보존, 레거시 레이아웃, 메타데이터·텐서 키·패키지·GGUF·문서 판정, 손상·크기 제한, 충돌, 반복 실행, 이전 참조와 동일 UUID 복제본, 취소·경계 위반을 검사한다. 실제 기기 간 전송 완료나 모델 추론 품질을 대신하는 검사는 아니다.\n",
+      "id": "b000071"
     },
     {
       "id": "b000072",
@@ -1091,6 +1091,64 @@
         }
       ],
       "id": "b000136"
+    },
+    {
+      "id": "b000137",
+      "kind": "blank",
+      "start_line": 298,
+      "end_line": 298,
+      "raw": "\n"
+    },
+    {
+      "kind": "thematic_break",
+      "start_line": 299,
+      "end_line": 299,
+      "raw": "---\n",
+      "id": "b000138"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 300,
+      "end_line": 300,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 14:16 KST · 모델 유형 폴더의 검사 설명을 현재 생성 계약과 일치시킴\n",
+      "id": "b000139"
+    },
+    {
+      "id": "b000140",
+      "kind": "blank",
+      "start_line": 301,
+      "end_line": 301,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 302,
+      "end_line": 302,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "id": "b000141"
+    },
+    {
+      "id": "b000142",
+      "kind": "blank",
+      "start_line": 303,
+      "end_line": 303,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 304,
+      "end_line": 304,
+      "raw": "- 변경: Codex | 2026-12-16T14:16:00+09:00 | 23개 모델 유형 폴더 생성에 관한 상충하는 문서 서술을 정정.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T14:16:00+09:00 | 23개 모델 유형 폴더 생성에 관한 상충하는 문서 서술을 정정.",
+          "checked": null
+        }
+      ],
+      "id": "b000143"
     }
   ],
   "outline": [
@@ -1197,6 +1255,14 @@
       "title": "작성·변경 기록",
       "anchor": "작성변경-기록",
       "start_line": 295
+    },
+    {
+      "block_id": "b000141",
+      "parent_id": "b000082",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1",
+      "start_line": 302
     }
   ],
   "indexes": {
@@ -1635,8 +1701,8 @@
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
-    "version": "1.0.0+manual-sync",
+    "generator": "codex-document-projection",
+    "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true
   }

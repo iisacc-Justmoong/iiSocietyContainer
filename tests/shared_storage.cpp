@@ -62,6 +62,29 @@ void removeEmptyModelCategories(const SocietyDrive &drive)
 class SharedStorageTests : public QObject
 {
 public:
+    void directoryMetadataSurvivesLegacyClassificationIsolation() {
+        QTemporaryDir fixture(QDir::current().filePath("classification-coexist-XXXXXX.societycontainer"));
+        CTEST_CHECK(fixture.isValid()); CTEST_CHECK(SocietyDrive::create(fixture.path()));
+        const auto storage=SharedStorage::open(fixture.path()); CTEST_CHECK(storage);
+        write(fixture.filePath("Files/legacy.txt"),"legacy");
+        {
+            iiFileProvider::FileCatalog legacy(std::filesystem::path(fixture.filePath("Files").toStdU16String()));
+            iiFileProvider::FileMetadata metadata;metadata.title="Legacy title";
+            CTEST_CHECK(legacy.registerFile("legacy.txt",metadata).metadataWritten);
+        }
+        const auto name=QString::fromUtf8("한글-소유.txt");
+        write(fixture.filePath("Files/"+name),"current");
+        const auto root=std::filesystem::canonical(std::filesystem::path(fixture.path().toStdU16String()));
+        iiFileProvider::DirectoryMetadataIndex index(root,iiFileProvider::DirectoryMetadataIndex::Access::Create);
+        const auto asset=(QStringLiteral("Files/")+name).toUtf8().toStdString();
+        const auto before=index.observeAsset(asset);
+        QString error;CTEST_CHECK_MESSAGE(storage->reconcileFiles(&error),qPrintable(error));
+        CTEST_CHECK(index.contains(asset));CTEST_CHECK(index.read(asset)==before);
+        CTEST_CHECK(QFileInfo::exists(fixture.filePath("Files/"+name+".iisacc.json")));
+        CTEST_CHECK(!QFileInfo::exists(fixture.filePath(".society-file-provider/store/objects.sqlite3")));
+        const auto info=storage->fileInformation(StoreSection::Files,"legacy.txt",&error);
+        CTEST_COMPARE(info.value("classification").toObject().value("metadata").toObject().value("title").toString(),QStringLiteral("Legacy title"));
+    }
     void emptyModelCategoriesAppearInLocalAndReplicaListings(bool replica) {
         QTemporaryDir fixture(QDir::current().filePath("model-empty-categories-XXXXXX.societycontainer"));
         CTEST_CHECK(fixture.isValid());
@@ -108,6 +131,7 @@ public:
         QString error;
         CTEST_CHECK(!storage->reconcileFiles(&error)); // unresolved data must be reported
         CTEST_CHECK(!error.isEmpty());
+        CTEST_CHECK(!QFileInfo::exists(fixture.filePath(".society-file-provider/store/objects.sqlite3")));
         CTEST_CHECK(!QFileInfo::exists(fixture.filePath("Files/known.txt.iisacc.json")));
         CTEST_CHECK(!QFileInfo::exists(fixture.filePath("Files/orphan.txt.iisacc.json")));
         CTEST_CHECK(!QFileInfo::exists(fixture.filePath("Files/unindexed.txt.iisacc.json")));
@@ -148,6 +172,7 @@ public:
         QString error;
         CTEST_CHECK(!storage->reconcileFiles(&error));
         CTEST_CHECK(!error.isEmpty());
+        CTEST_CHECK(!QFileInfo::exists(fixture.filePath(".society-file-provider/store/objects.sqlite3")));
         CTEST_CHECK(!QFileInfo::exists(asset + ".iisacc.json"));
         const auto info = storage->fileInformation(StoreSection::Files, "asset.txt", &error);
         CTEST_CHECK(info.value("classification").toObject().value("metadata").toObject().value("title").toString()
@@ -193,6 +218,7 @@ public:
         }
         write(oldPath, "another object");
         QString error; CTEST_CHECK(!storage->reconcileFiles(&error)); CTEST_CHECK(!error.isEmpty());
+        CTEST_CHECK(!QFileInfo::exists(fixture.filePath(".society-file-provider/store/objects.sqlite3")));
         const auto info = storage->fileInformation(StoreSection::Files, "old.txt", &error);
         CTEST_COMPARE(info.value("classification").toObject().value("status").toString(), QStringLiteral("invalid"));
         const auto movedInfo = storage->fileInformation(StoreSection::Files, "moved.txt", &error);
@@ -1586,6 +1612,7 @@ int main(int argc, char** argv)
     };
     runner.run("emptyModelCategoriesAppearInLocalAndReplicaListings:local", [&] { scoped([&] { tests.emptyModelCategoriesAppearInLocalAndReplicaListings(false); }); });
     runner.run("emptyModelCategoriesAppearInLocalAndReplicaListings:replica", [&] { scoped([&] { tests.emptyModelCategoriesAppearInLocalAndReplicaListings(true); }); });
+    runner.run("directoryMetadataSurvivesLegacyClassificationIsolation", [&] { scoped([&] { tests.directoryMetadataSurvivesLegacyClassificationIsolation(); }); });
     runner.run("legacyClassificationsAreIsolatedWithoutMergingUnknownFiles", [&] { scoped([&] { tests.legacyClassificationsAreIsolatedWithoutMergingUnknownFiles(); }); });
     runner.run("replacedExternalFileDoesNotInheritLegacyClassification", [&] { scoped([&] { tests.replacedExternalFileDoesNotInheritLegacyClassification(); }); });
     runner.run("stalePrivateClassificationDoesNotAttachToAReusedPath", [&] { scoped([&] { tests.stalePrivateClassificationDoesNotAttachToAReusedPath(); }); });

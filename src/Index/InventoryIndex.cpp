@@ -1,7 +1,6 @@
 #include "InventoryIndex.h"
 #include <iiFileProviderNative.h>
 #include <iiFileProviderPresentation.h>
-#include <iiFileProviderStorage.h>
 #include <sqlite3.h>
 #include <algorithm>
 #include <cctype>
@@ -76,7 +75,10 @@ struct Database {
         flags |= SQLITE_OPEN_NOFOLLOW;
 #endif
         const auto name = text(path);
-        const int rc = iiFileProvider::native::openDatabase(name.c_str(), &value, flags);
+        // The handle and every operation on it must use the SQLite provider
+        // linked into FileTree. On iOS, iiFileProviderNative may contain its
+        // own private SQLite implementation in a separate framework.
+        const int rc = sqlite3_open_v2(name.c_str(), &value, flags, nullptr);
         if (rc != SQLITE_OK) {
             const auto error = value ? std::string(sqlite3_errmsg(value)) : std::string("SQLite open failed");
             if (value) sqlite3_close(value);

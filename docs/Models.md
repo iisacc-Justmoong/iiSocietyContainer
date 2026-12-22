@@ -192,7 +192,7 @@ iiFileProvider의 `<파일명>.iisacc.json` 분류 문서와 미리보기 등 �
 
 기존 Qt Core의 파일·JSON API로 제한된 메타데이터만 검사한다. 공개 [Safetensors 형식](https://github.com/safetensors/safetensors), [GGUF 형식](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md), [PEFT 체크포인트 계약](https://huggingface.co/docs/peft/developer_guides/checkpoint)을 사용한다. Safetensors/GGUF 검사는 최대 16 MiB, 일반 JSON·sidecar는 1 MiB로 제한하며 텐서 데이터 로드나 Pickle 역직렬화·모델 실행을 하지 않는다. 전체 모델 로더의 Python·ML 의존성과 별도 라이선스 의존성을 추가할 필요가 없어 기존 Qt Core를 재사용했다.
 
-`iiSocietyContainer.model_store`와 설치 소비자 `installed_models`는 23개 논리 유형과 필요시 생성, 신규·재사용·빈 정리의 미사용 폴더 생성 방지, 원본·부속 파일·기존 빈 폴더·UUID·9개 영역 보존, 레거시 레이아웃, 메타데이터·텐서 키·패키지·GGUF·문서 판정, 손상·크기 제한, 충돌, 반복 실행, 이전 참조와 동일 UUID 복제본, 취소·경계 위반을 검사한다. 실제 기기 간 전송 완료나 모델 추론 품질을 대신하는 검사는 아니다.
+`iiSocietyContainer.model_store`와 설치 소비자 `installed_models`는 23개 유형 폴더의 생성과 누락된 폴더 복구, 읽기 전용 열기, 원본·부속 파일·기존 빈 폴더·UUID·9개 영역 보존, 레거시 레이아웃, 메타데이터·텐서 키·패키지·GGUF·문서 판정, 손상·크기 제한, 충돌, 반복 실행, 이전 참조와 동일 UUID 복제본, 취소·경계 위반을 검사한다. 실제 기기 간 전송 완료나 모델 추론 품질을 대신하는 검사는 아니다.
 
 모델 이동 회귀는 분류 문서의 동반 이동, 목적지 문서 충돌과 잘못된 원본 문서의 보존을 검사한다. 이전 동작처럼 본체만 이동하고 분류 문서와 관리 경로가 남은 경우에도 식별자가 유지된 파일의 재조정을 검사한다. `model_store` 테스트의 임시 컨테이너는 `resources/test-workspaces`의 격리된 작업공간을 사용하고 종료 후 정리한다.
 
@@ -295,3 +295,10 @@ macOS에서는 파일 시스템이 동일한 한글 경로를 조합형이나 �
 ## 작성·변경 기록
 
 - 변경: Codex | 2026-12-10T15:22:00+09:00 | macOS 모델 경로와 과거 이력 보존 검증 기록.
+
+---
+수정: Codex (GPT-6) · 2026-12-16 14:16 KST · 모델 유형 폴더의 검사 설명을 현재 생성 계약과 일치시킴
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-16T14:16:00+09:00 | 23개 모델 유형 폴더 생성에 관한 상충하는 문서 서술을 정정.

@@ -90,7 +90,8 @@ endif()
 
 foreach(native_target IN ITEMS iiSocietyContainerFileTree iiSocietyContainerMaintenance)
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-        set_target_properties(${native_target} PROPERTIES FRAMEWORK TRUE)
+        set_target_properties(${native_target} PROPERTIES FRAMEWORK TRUE
+            MACOSX_FRAMEWORK_IDENTIFIER "com.iisacc.${native_target}")
     elseif(EMSCRIPTEN)
         target_compile_options(${native_target} PRIVATE -fPIC)
         target_link_options(${native_target} PRIVATE -sSIDE_MODULE=1)

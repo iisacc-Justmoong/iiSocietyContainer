@@ -40,8 +40,9 @@ struct ResourceRecord {
     std::vector<ResourceRelation> replicas, publications;
 };
 
-/// Native file ownership index. Public files stay ordinary files; immutable RAW
-/// originals, revisions, work sessions and semantic facts live inside the drive.
+/// Native file ownership index. Public files stay ordinary files; newly
+/// observed file contents are never archived by this drive facade. Existing
+/// legacy originals remain available only until an explicit safe migration.
 /// Blocking worker-thread API. One owner per thread; independent owners use WAL.
 class IISOCIETY_FILETREE_EXPORT FileRepository final {
 public:
@@ -124,6 +125,8 @@ public:
     iiFileProvider::FilePage search(const std::string &section,
         const iiFileProvider::FileFilter &filter = {},
         const std::optional<iiFileProvider::FileCursor> &cursor = {}, std::size_t limit = 256) const;
+    /// Read-only compatibility view of legacy object history. Even a writable
+    /// repository never exposes an object-store writer through this method.
     iiFileProvider::ObjectStore &objects();
     iiFileProvider::OntologyFileSystem &ontology();
     const std::string &sessionKey(); // Lazy: read/no-op scans create no sessions.

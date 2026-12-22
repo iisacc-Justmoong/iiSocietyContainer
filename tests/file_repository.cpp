@@ -1,4 +1,5 @@
 #include "FileRepository.h"
+#include "LegacyObjectFixture.h"
 #include <DirectoryMetadataIndex.h>
 #include <TemporaryLease.h>
 #include "src/ManagedOntologyProperties.h"
@@ -97,7 +98,7 @@ int main(int argc,char**argv)try{
     const std::vector<FileRepositorySection> sections{{"files",root/"Files"},{"published",root/"Published"}};
     {
         FileRepository repo(root,"fixture",sections,{{"local:test","author","Author"},"device","editing",{"Society","test","project","input",{{"jobId","job-123"}}}},FileRepository::Access::ReadWrite,[&]{return available;});
-        (void)repo.objects().importDocument(root/"Files/input.txt","files/input.txt",{"input.txt"},repo.sessionKey());
+        (void)legacyObjectFixtureWriter(repo)->importDocument(root/"Files/input.txt","files/input.txt",{"input.txt"},repo.sessionKey());
         auto record=repo.observe("files/input.txt");key=record.key;raw=repo.original(key).record.key;session=record.sessionKey;
         auto resource=repo.resource("files/input.txt");
         check(resource && resource->id==key && resource->location=="files/input.txt" &&
@@ -166,13 +167,13 @@ int main(int argc,char**argv)try{
         }
         {native::OutputFile out(root/"Files/twin.txt");out<<"first version";}
         check(native::Presentation::waitForIdle(std::chrono::seconds(10)),"twin presentation did not settle");
-        (void)repo.objects().importDocument(root/"Files/twin.txt","files/twin.txt",{"twin.txt"},repo.sessionKey());
+        (void)legacyObjectFixtureWriter(repo)->importDocument(root/"Files/twin.txt","files/twin.txt",{"twin.txt"},repo.sessionKey());
         const auto twin=repo.observe("files/twin.txt");
         check(twin.key!=key && twin.sha256==record.sha256,
               "distinct resources with equal content were merged");
         {native::OutputFile out(root/"Files/legacy.txt");out<<"legacy content";}
         check(native::Presentation::waitForIdle(std::chrono::seconds(10)),"legacy presentation did not settle");
-        const auto legacy=repo.objects().importDocument(root/"Files/legacy.txt","files/legacy.txt",{"legacy.txt"},repo.sessionKey());
+        const auto legacy=legacyObjectFixtureWriter(repo)->importDocument(root/"Files/legacy.txt","files/legacy.txt",{"legacy.txt"},repo.sessionKey());
         check(!repo.resource("files/legacy.txt"),"unprojected legacy object was treated as current");
         const auto migrated=repo.observe("files/legacy.txt");
         check(migrated.key==legacy.file.key && repo.resource("files/legacy.txt")->entitlementFileStatus=="ready" &&
@@ -292,7 +293,7 @@ int main(int argc,char**argv)try{
         check(repo.search("files").files.size()==2,"catalog-only resident files are missing from search");
         repo.reconcile();
         check(repo.objects().count()==0,"repeat discovery archived file payloads");
-        (void)repo.objects().importDocument(indexRoot/"Files/one.txt","files/one.txt",{"one.txt"},repo.sessionKey());
+        (void)legacyObjectFixtureWriter(repo)->importDocument(indexRoot/"Files/one.txt","files/one.txt",{"one.txt"},repo.sessionKey());
         const auto recorded=repo.observe("files/one.txt");
         const auto count=repo.objects().count();
         {native::OutputFile out(indexRoot/"Files/one.txt");out<<"changed resident file";}

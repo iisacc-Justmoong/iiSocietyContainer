@@ -1,5 +1,6 @@
 #include "SymbolicLink.h"
 #include "FileOperations.h"
+#include "LegacyObjectFixture.h"
 #include "StorageMap.h"
 #include "SharedStorage.h"
 #include "ModelStore.h"
@@ -559,7 +560,7 @@ public:
                 FileRepository::classificationDirectory(root,"files"));
             CTEST_CHECK(catalog.registerFile("legacy.txt").metadataWritten);
             auto repository=storage->fileRepository();
-            (void)repository->objects().importDocument(root/"Files/legacy.txt","files/legacy.txt",{"legacy.txt"},repository->sessionKey());
+            (void)legacyObjectFixtureWriter(*repository)->importDocument(root/"Files/legacy.txt","files/legacy.txt",{"legacy.txt"},repository->sessionKey());
             (void)repository->observe("files/legacy.txt");
         }
         const auto moved = ops.perform(FileOperations::Action::Trash, legacy.fileName()); CTEST_CHECK_MESSAGE(moved, qPrintable(moved.error));

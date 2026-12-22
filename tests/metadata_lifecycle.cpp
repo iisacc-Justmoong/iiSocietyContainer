@@ -1,5 +1,6 @@
 #include "FileOperations.h"
 #include "FileRepository.h"
+#include "LegacyObjectFixture.h"
 #include "SharedStorage.h"
 #include <DirectoryMetadataIndex.h>
 #include <FileCatalog.h>
@@ -33,6 +34,35 @@ static void createAsset(const QString &path, const QByteArray &bytes) {
     QFile file(path);
     require(file.open(QIODevice::WriteOnly | QIODevice::NewOnly), "create asset");
     require(file.write(bytes) == bytes.size(), "write asset");
+}
+
+/// Detect an external deletion and a native rename without creating an object
+/// payload store. Independent assets and their metadata remain unchanged.
+static void externalMetadataReconciliation() {
+    QTemporaryDir fixture(QDir::currentPath()+"/metadata-external-XXXXXX.societycontainer");
+    require(fixture.isValid(),"create external deletion fixture");
+    const auto drive=SocietyDrive::create(fixture.path());require(bool(drive),"create external deletion drive");
+    const auto storage=SharedStorage::open(fixture.path());require(bool(storage),"open external deletion drive");
+    createAsset(fixture.filePath("Files/removed.txt"),"removed original");
+    createAsset(fixture.filePath("Files/moved.txt"),"moved original");
+    createAsset(fixture.filePath("Files/retained.txt"),"retained original");
+    QString error;
+    for(const auto *name:{"removed.txt","moved.txt","retained.txt"})
+        require(storage->recordFile(StoreSection::Files,QString::fromUtf8(name),&error),error.toStdString());
+    const auto root=fs::path(fixture.path().toStdU16String());
+    DirectoryMetadataIndex index(root,DirectoryMetadataIndex::Access::ReadOnly);
+    const auto retained=index.read("Files/retained.txt");
+    require(QFile::remove(fixture.filePath("Files/removed.txt")),"remove external asset");
+    require(QFile::rename(fixture.filePath("Files/moved.txt"),fixture.filePath("Files/renamed.txt")),"rename external asset");
+    require(storage->reconcileFiles(&error),error.toStdString());
+    require(!index.contains("Files/removed.txt") && !QFileInfo::exists(fixture.filePath("Files/removed.txt.iisacc.json")),
+            "external deletion retained metadata");
+    require(!index.contains("Files/moved.txt") && index.contains("Files/renamed.txt") &&
+            index.history("Files/renamed.txt").size()==2,"external rename lost its metadata history");
+    require(index.read("Files/retained.txt")==retained && QFileInfo::exists(fixture.filePath("Files/retained.txt")),
+            "external reconciliation changed an unrelated asset");
+    require(!fs::exists(FileRepository::packagePath(root)/"objects.sqlite3"),
+            "external reconciliation captured a native payload");
 }
 
 /// An old provider must be migrated offline before new ownership is assigned.
@@ -171,7 +201,8 @@ static void legacyFinalDeletion() {
     fs::path entitlement;
     {
         const auto repository=storage->fileRepository();
-        auto &objects=repository->objects();
+        auto legacyWriter=legacyObjectFixtureWriter(*repository);
+        auto &objects=*legacyWriter;
         const auto session=repository->sessionKey();
         const auto seed=[&](const QString &path,const char *logical) {
             const auto native=fs::path(path.toStdU16String());
@@ -266,6 +297,7 @@ static void legacyFinalDeletion() {
 /// Verify recorded metadata follows a native asset through its whole lifetime.
 int main(int argc, char **argv) try {
     QCoreApplication app(argc, argv);
+    try { externalMetadataReconciliation(); } catch(const std::exception &e) { throw std::runtime_error(std::string("external reconciliation: ")+e.what()); }
     try { unmigratedHistoryIsNotForked(); } catch(const std::exception &e) { throw std::runtime_error(std::string("legacy migration: ")+e.what()); }
     try { mixedMetadataSearch(); } catch(const std::exception &e) { throw std::runtime_error(std::string("mixed search: ")+e.what()); }
     try { modelCompanionLifecycle(); } catch(const std::exception &e) { throw std::runtime_error(std::string("model companions: ")+e.what()); }
@@ -346,6 +378,12 @@ int main(int argc, char **argv) try {
     catch (const std::exception &) { rejected=true; }
     require(rejected && repository->objects().count(true)==0,
             "legacy observe created a new payload history");
+    rejected=false;
+    try { (void)repository->objects().importDocument(root/"Files/unselected.txt","files/unselected.txt",
+             {"unselected.txt"},repository->sessionKey()); }
+    catch (const std::exception &) { rejected=true; }
+    require(rejected && repository->objects().count(true)==0,
+            "the public drive object view accepted a native payload");
     legacyFinalDeletion();
     std::cout << "Directory-owned metadata lifecycle uses no object payload store\n";
     return 0;

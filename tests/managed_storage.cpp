@@ -1,4 +1,5 @@
 #include "SharedStorage.h"
+#include "LegacyObjectFixture.h"
 #include "FileOperations.h"
 #include <File.h>
 #include <FileCatalog.h>
@@ -66,7 +67,7 @@ int main(int argc,char**argv)try{
         FileCatalog catalog(root/"Files",FileCatalog::Access::Create,FileRepository::classificationDirectory(root,"files"));
         check(catalog.registerFile("original.txt").metadataWritten,"classify legacy fixture");
         auto repository=storage->fileRepository();
-        (void)repository->objects().importDocument(root/"Files/original.txt","files/original.txt",{"original.txt"},repository->sessionKey());
+        (void)legacyObjectFixtureWriter(*repository)->importDocument(root/"Files/original.txt","files/original.txt",{"original.txt"},repository->sessionKey());
         (void)repository->observe("files/original.txt");
     }
     const auto unicodeName=QString::fromUtf8("선택한 모델.txt").normalized(QString::NormalizationForm_D);

@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "AGENT.md",
-    "sha256": "320860c1b21eabed6ad1d5aecaab527cb41862859a08c86d48d324f759ee7628",
-    "bytes": 3215,
-    "line_count": 33,
+    "sha256": "d3b6b0c8da5c59cdd8a5b2c0ea7b2f02f3ef95cbeb513b2cb772dfc8d4a56153",
+    "bytes": 3467,
+    "line_count": 40,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -23,13 +23,13 @@
   },
   "blocks": [
     {
-      "id": "b000001",
       "kind": "heading",
       "start_line": 1,
       "end_line": 1,
       "raw": "# iiSocietyContainer 작업 규칙\n",
       "level": 1,
-      "title": "iiSocietyContainer 작업 규칙"
+      "title": "iiSocietyContainer 작업 규칙",
+      "id": "b000001"
     },
     {
       "id": "b000002",
@@ -39,7 +39,6 @@
       "raw": "\n"
     },
     {
-      "id": "b000003",
       "kind": "list",
       "start_line": 3,
       "end_line": 15,
@@ -52,12 +51,12 @@
         },
         {
           "marker": "-",
-          "text": "공통 접근 계층은 iiSocietyContainer이다. 데스크톱은 선택된 공용 Society 저장소를",
+          "text": "공통 접근 계층은 iiSocietyContainer이다. 데스크톱은 선택된 공용 Society 저장소를 사용하고, 모바일은 공용 저장소가 없으면 각 앱 샌드박스의 독립 컨테이너를 사용한다. 앱별 컨테이너의 식별과 데이터는 서로 분리하며, 공용 저장소가 준비되면 안전하게 이관한다.",
           "checked": null
         },
         {
           "marker": "-",
-          "text": "Apple 공용 저장소 연결은 실제 App Group과 entitlement를 요구한다. 모바일 앱이",
+          "text": "Apple 공용 저장소 연결은 실제 App Group과 entitlement를 요구한다. 모바일 앱이 공용 Society 없이 실행될 때는 각 앱 샌드박스 안에 별도 `.societycontainer`를 만들고 공용 드라이브로 등록하지 않는다. Society 저장소가 준비되면 자기 앱의 컨테이너를 안전하게 마이그레이션하며 원본과 충돌 대상을 보존한다.",
           "checked": null
         },
         {
@@ -85,7 +84,8 @@
           "text": "소스 변경에는 테스트와 한국어 `docs/` 문서를 갱신하고 `README.md`는 영어로 작성한다. 모든 빌드·검증 산출물은 `build/` 아래에 둔다.",
           "checked": null
         }
-      ]
+      ],
+      "id": "b000003"
     },
     {
       "id": "b000004",
@@ -95,20 +95,20 @@
       "raw": "\n"
     },
     {
-      "id": "b000005",
       "kind": "html",
       "start_line": 17,
       "end_line": 17,
-      "raw": "<!-- workspace-docs:agent:start -->\n"
+      "raw": "<!-- workspace-docs:agent:start -->\n",
+      "id": "b000005"
     },
     {
-      "id": "b000006",
       "kind": "heading",
       "start_line": 18,
       "end_line": 18,
       "raw": "## 문서 구조와 에이전트 탐색\n",
       "level": 2,
-      "title": "문서 구조와 에이전트 탐색"
+      "title": "문서 구조와 에이전트 탐색",
+      "id": "b000006"
     },
     {
       "id": "b000007",
@@ -118,7 +118,6 @@
       "raw": "\n"
     },
     {
-      "id": "b000008",
       "kind": "list",
       "start_line": 20,
       "end_line": 26,
@@ -159,7 +158,8 @@
           "text": "문서를 수정하면 JSON 쌍·색인을 함께 갱신하고 검증한다. 기존 소스 변경에 대한 빌드·테스트 규칙은 계속 따른다.",
           "checked": null
         }
-      ]
+      ],
+      "id": "b000008"
     },
     {
       "id": "b000009",
@@ -169,11 +169,11 @@
       "raw": "\n"
     },
     {
-      "id": "b000010",
       "kind": "paragraph",
       "start_line": 28,
       "end_line": 28,
-      "raw": "Workspace에서 이 프로젝트의 문서를 갱신하는 명령은 다음과 같다.\n"
+      "raw": "Workspace에서 이 프로젝트의 문서를 갱신하는 명령은 다음과 같다.\n",
+      "id": "b000010"
     },
     {
       "id": "b000011",
@@ -183,21 +183,79 @@
       "raw": "\n"
     },
     {
-      "id": "b000012",
       "kind": "fenced_code",
       "start_line": 30,
       "end_line": 32,
       "raw": "```sh\npython3 ../../Engineering/WorkspaceDocumentation/App/workspace_docs.py --workspace ../.. sync --project SDK/iiSocietyContainer\n```\n",
       "language": "sh",
       "code": "python3 ../../Engineering/WorkspaceDocumentation/App/workspace_docs.py --workspace ../.. sync --project SDK/iiSocietyContainer\n",
-      "closed": true
+      "closed": true,
+      "id": "b000012"
     },
     {
-      "id": "b000013",
       "kind": "html",
       "start_line": 33,
       "end_line": 33,
-      "raw": "<!-- workspace-docs:agent:end -->\n"
+      "raw": "<!-- workspace-docs:agent:end -->\n",
+      "id": "b000013"
+    },
+    {
+      "id": "b000014",
+      "kind": "blank",
+      "start_line": 34,
+      "end_line": 34,
+      "raw": "\n"
+    },
+    {
+      "kind": "thematic_break",
+      "start_line": 35,
+      "end_line": 35,
+      "raw": "---\n",
+      "id": "b000015"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 36,
+      "end_line": 36,
+      "raw": "수정: Codex (GPT-6) · 2026-12-15 18:36 KST · 색인에 남은 원본을 복원\n",
+      "id": "b000016"
+    },
+    {
+      "id": "b000017",
+      "kind": "blank",
+      "start_line": 37,
+      "end_line": 37,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 38,
+      "end_line": 38,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "id": "b000018"
+    },
+    {
+      "id": "b000019",
+      "kind": "blank",
+      "start_line": 39,
+      "end_line": 39,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 40,
+      "end_line": 40,
+      "raw": "- 변경: Codex | 2026-12-15T18:36:23+09:00 | 에이전트 JSON에 보존된 원문을 확인하여 누락된 진입점을 복원한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T18:36:23+09:00 | 에이전트 JSON에 보존된 원문을 확인하여 누락된 진입점을 복원한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000020"
     }
   ],
   "outline": [
@@ -216,6 +274,14 @@
       "title": "문서 구조와 에이전트 탐색",
       "anchor": "문서-구조와-에이전트-탐색",
       "start_line": 18
+    },
+    {
+      "block_id": "b000018",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 38
     }
   ],
   "indexes": {
@@ -236,6 +302,13 @@
       },
       {
         "block_id": "b000003",
+        "line": 10,
+        "text": "컨테이너를 안전하게 마이그레이션하며 원본과 충돌 대상을 보존한다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000003",
         "line": 11,
         "text": "- Society 인수는 공유 등록의 관리자를 바꾸고 기존 경로·UUID·모델·관리 이력을 보존한다. 열린 파일을 가진 저장소를 임의로 이동하지 않는다.",
         "basis": "lexical_match",
@@ -249,9 +322,37 @@
         "context": "list"
       },
       {
+        "block_id": "b000003",
+        "line": 13,
+        "text": "- 기존 사용자 파일, 리디렉션, 손상된 등록과 독립 패키지의 보관·복구 경계를 보존한다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000003",
+        "line": 14,
+        "text": "- 새 SDK 소스와 같은 이름의 헤더는 `src/` 아래에 함께 두고 공개 인터페이스는 설치 소비자로 검증한다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
         "block_id": "b000008",
         "line": 23,
         "text": "- JSON의 규칙 후보는 검색용 어휘 일치 결과이다. 과거 기록·예제·실패 상태를 현재 지시나 검증 완료로 자동 해석하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000008",
+        "line": 24,
+        "text": "- 기존 프로젝트별 규칙, 동결된 증거, 라이선스, 외부 원본, 사용자 데이터와 다른 작업의 변경을 보존한다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000008",
+        "line": 26,
+        "text": "- 문서를 수정하면 JSON 쌍·색인을 함께 갱신하고 검증한다. 기존 소스 변경에 대한 빌드·테스트 규칙은 계속 따른다.",
         "basis": "lexical_match",
         "context": "list"
       }
@@ -275,7 +376,7 @@
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true

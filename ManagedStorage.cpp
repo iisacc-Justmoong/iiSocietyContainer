@@ -230,14 +230,54 @@ bool SharedStorage::reconcileFiles(QString *error, std::stop_token stop) const {
     try {
         if (stop.stop_requested()) throw std::runtime_error("file reconciliation cancelled");
         if (!m_drive.isReady()) throw std::runtime_error("The Society drive is not ready.");
-        const auto database=FileRepository::packagePath(detail::nativePath(m_drive.rootPath()))/"objects.sqlite3";
+        const auto root=detail::nativePath(m_drive.rootPath());
+        // Only the local authority may infer deletions from its filesystem.
+        // Replicas can be incomplete or temporarily offline and must wait for
+        // the host's authenticated deletion and metadata synchronization.
+        const auto reconcileDirectoryMetadata=[&] {
+            if (!StorageMap(m_drive).isLocalAuthority()) return;
+            const auto indexPath=root/".iisacc-file-provider"/"metadata-paths.sqlite3";
+            std::error_code indexError;const auto indexStatus=std::filesystem::symlink_status(indexPath,indexError);
+            if(indexError && indexError!=std::errc::no_such_file_or_directory)throw std::runtime_error(indexError.message());
+            if(!std::filesystem::exists(indexStatus) && !std::filesystem::is_symlink(indexStatus))return;
+            if(std::filesystem::is_symlink(indexStatus) || !std::filesystem::is_regular_file(indexStatus))
+                throw std::runtime_error("The directory metadata index is redirected.");
+            std::vector<std::string> sections;
+            for(const auto section:m_drive.sections()) {
+                const auto relative=detail::nativePath(m_drive.sectionPath(section)).lexically_relative(root).generic_u8string();
+                sections.emplace_back(reinterpret_cast<const char *>(relative.data()),relative.size());
+            }
+            DirectoryMetadataIndex index(root,DirectoryMetadataIndex::Access::ReadWrite);
+            (void)index.reconcileMissing(sections,stop);
+        };
+        const auto database=FileRepository::packagePath(root)/"objects.sqlite3";
         std::error_code problem;const auto status=std::filesystem::symlink_status(database,problem);
         if (problem && problem!=std::errc::no_such_file_or_directory) throw std::runtime_error(problem.message());
         if (!std::filesystem::exists(status) && !std::filesystem::is_symlink(status)) {
             // New containers are observed lazily by the directory metadata
             // owner; routine reconciliation must not create a legacy store.
-            if (FileRepository::requiresLegacyMigration(detail::nativePath(m_drive.rootPath())))
+            if (FileRepository::requiresLegacyMigration(root))
                 throw std::runtime_error("Legacy file history requires offline migration before reconciliation.");
+            reconcileDirectoryMetadata();
+            // A section catalog can predate directory-owned metadata even when
+            // no ObjectStore exists. Isolate its conflicting sidecars using the
+            // classification owner directly; do not create a payload store.
+            bool hasLegacyCatalog=false;
+            for(const auto section:m_drive.sections()) {
+                const auto path=detail::nativePath(m_drive.sectionPath(section))/".iisacc-file-provider"/"catalog.sqlite3";
+                std::error_code catalogError;const auto catalogStatus=std::filesystem::symlink_status(path,catalogError);
+                if(catalogError && catalogError!=std::errc::no_such_file_or_directory)throw std::runtime_error(catalogError.message());
+                if(std::filesystem::is_symlink(catalogStatus) ||
+                   (std::filesystem::exists(catalogStatus) && !std::filesystem::is_regular_file(catalogStatus)))
+                    throw std::runtime_error("The legacy classification catalog is redirected.");
+                hasLegacyCatalog |= std::filesystem::is_regular_file(catalogStatus);
+            }
+            if(hasLegacyCatalog && StorageMap(m_drive).isLocalAuthority()) {
+                auto warnings=detail::isolateLegacyClassifications(m_drive,stop,false);
+                warnings.append(detail::isolateLegacyClassifications(m_drive,stop,true));
+                if(stop.stop_requested())throw std::runtime_error("file reconciliation cancelled");
+                if(!warnings.isEmpty())throw std::runtime_error(warnings.join('\n').toStdString());
+            }
             if (error) error->clear(); return true;
         }
         if (std::filesystem::is_symlink(status) || !std::filesystem::is_regular_file(status))
@@ -253,6 +293,7 @@ bool SharedStorage::reconcileFiles(QString *error, std::stop_token stop) const {
         warnings.append(detail::isolateLegacyClassifications(m_drive, stop, true));
         if (cancelled.load()) throw std::runtime_error("file reconciliation cancelled");
         if (!warnings.isEmpty()) throw std::runtime_error(warnings.join('\n').toStdString());
+        reconcileDirectoryMetadata();
         if (error) error->clear(); return true;
     } catch (const std::exception &e) { if (error) *error = QString::fromUtf8(e.what()); return false; }
 }

@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/BuildLayout.md",
-    "sha256": "e10a3baa7b9717fb7a0c3f506b12590b0e501b3667ffe67f96840f71dcdca9b5",
-    "bytes": 7336,
-    "line_count": 74,
+    "sha256": "28ba842dc4b6ee0c8a2fa503a0bee3fd92e763e459310bf58be779885273e2f7",
+    "bytes": 8642,
+    "line_count": 90,
     "encoding": "utf-8",
     "language": "en"
   },
@@ -88,11 +88,11 @@
       "raw": "컨테이너 별칭의 상태·알림 검사와 디렉터리 백그라운드 수명 검사는\nCTest로 실행하며 해당 테스트 타깃은 Qt Test를 링크하지 않는다. 백그라운드\n검사의 자식 프로세스와 임시 자료는 테스트 전용 작업 공간에 한정한다.\n"
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000010",
+      "kind": "blank",
       "start_line": 25,
-      "end_line": 25
+      "end_line": 25,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -102,11 +102,11 @@
       "end_line": 28
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000012",
+      "kind": "blank",
       "start_line": 29,
-      "end_line": 29
+      "end_line": 29,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -116,11 +116,11 @@
       "end_line": 32
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000014",
+      "kind": "blank",
       "start_line": 33,
-      "end_line": 33
+      "end_line": 33,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -130,11 +130,11 @@
       "end_line": 36
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000016",
+      "kind": "blank",
       "start_line": 37,
-      "end_line": 37
+      "end_line": 37,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -144,11 +144,11 @@
       "end_line": 40
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000018",
+      "kind": "blank",
       "start_line": 41,
-      "end_line": 41
+      "end_line": 41,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -158,11 +158,11 @@
       "end_line": 44
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000020",
+      "kind": "blank",
       "start_line": 45,
-      "end_line": 45
+      "end_line": 45,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -172,11 +172,11 @@
       "end_line": 48
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000022",
+      "kind": "blank",
       "start_line": 49,
-      "end_line": 49
+      "end_line": 49,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -186,11 +186,11 @@
       "end_line": 54
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000024",
+      "kind": "blank",
       "start_line": 55,
-      "end_line": 55
+      "end_line": 55,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -200,11 +200,11 @@
       "end_line": 56
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000026",
+      "kind": "blank",
       "start_line": 57,
-      "end_line": 57
+      "end_line": 57,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -214,11 +214,11 @@
       "end_line": 58
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000028",
+      "kind": "blank",
       "start_line": 59,
-      "end_line": 59
+      "end_line": 59,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -228,11 +228,11 @@
       "end_line": 60
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000030",
+      "kind": "blank",
       "start_line": 61,
-      "end_line": 61
+      "end_line": 61,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -242,11 +242,11 @@
       "end_line": 62
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000032",
+      "kind": "blank",
       "start_line": 63,
-      "end_line": 63
+      "end_line": 63,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -256,11 +256,11 @@
       "end_line": 64
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000034",
+      "kind": "blank",
       "start_line": 65,
-      "end_line": 65
+      "end_line": 65,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -270,11 +270,11 @@
       "end_line": 66
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000036",
+      "kind": "blank",
       "start_line": 67,
-      "end_line": 67
+      "end_line": 67,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -284,11 +284,11 @@
       "end_line": 68
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000038",
+      "kind": "blank",
       "start_line": 69,
-      "end_line": 69
+      "end_line": 69,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -298,11 +298,11 @@
       "end_line": 70
     },
     {
-      "kind": "blank",
-      "raw": "\n",
       "id": "b000040",
+      "kind": "blank",
       "start_line": 71,
-      "end_line": 71
+      "end_line": 71,
+      "raw": "\n"
     },
     {
       "kind": "paragraph",
@@ -324,6 +324,118 @@
       "start_line": 74,
       "end_line": 74,
       "raw": "파일 이름의 대소문자 변경과 모델 패키지 이름 변경은 독립 CTest로 실행할 수 있다. 두 검사는 자원 ID와 비공개 분류 정보를 유지하고 공개 파일 옆에 구버전 분류 파일을 생성하지 않는지 확인한다. 대소문자 변경은 분류 문서의 경로·리비전 갱신도 검사하고 패키지 이동은 문서 바이트 보존을 검사한다.\n"
+    },
+    {
+      "id": "b000044",
+      "kind": "blank",
+      "start_line": 75,
+      "end_line": 75,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 76,
+      "end_line": 76,
+      "raw": "## iOS 프레임워크 식별 계약\n",
+      "level": 2,
+      "title": "iOS 프레임워크 식별 계약",
+      "id": "b000045"
+    },
+    {
+      "id": "b000046",
+      "kind": "blank",
+      "start_line": 77,
+      "end_line": 77,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 78,
+      "end_line": 78,
+      "raw": "iOS에서 Qt를 사용하는 Core, Sharing, Gui 어댑터는 정적 라이브러리로 연결한다. Qt 없는 FileTree와 Maintenance는 고유한 `com.iisacc` 번들 식별자를 가진 공유 프레임워크로 유지한다. 이는 여러 프레임워크가 각자 사본의 Qt 런타임을 포함하지 않도록 하기 위한 구분이다. iiSDKBuilder iOS 빌드와 설치된 타깃 형식 검사가 통과했으며, 앱의 기존 설치본을 갱신했다는 뜻은 아니다.\n",
+      "id": "b000047"
+    },
+    {
+      "id": "b000048",
+      "kind": "blank",
+      "start_line": 79,
+      "end_line": 79,
+      "raw": "\n"
+    },
+    {
+      "kind": "thematic_break",
+      "start_line": 80,
+      "end_line": 80,
+      "raw": "---\n",
+      "id": "b000049"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 81,
+      "end_line": 82,
+      "raw": "수정: Codex (GPT-6) · 2026-12-15 14:56 KST · iOS 프레임워크 식별 계약과 설치 실패 근거를 기록\n수정: Codex (GPT-6) · 2026-12-15 15:09 KST · 다섯 iOS 프레임워크 빌드와 식별자 검사 결과를 기록\n",
+      "id": "b000050"
+    },
+    {
+      "id": "b000051",
+      "kind": "blank",
+      "start_line": 83,
+      "end_line": 83,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 84,
+      "end_line": 84,
+      "raw": "수정: Codex (GPT-6) · 2026-12-15 17:56 KST · iOS Qt 어댑터의 정적 연결과 공유 프레임워크 경계를 갱신\n",
+      "id": "b000052"
+    },
+    {
+      "id": "b000053",
+      "kind": "blank",
+      "start_line": 85,
+      "end_line": 85,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 86,
+      "end_line": 86,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "id": "b000054"
+    },
+    {
+      "id": "b000055",
+      "kind": "blank",
+      "start_line": 87,
+      "end_line": 87,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 88,
+      "end_line": 90,
+      "raw": "- 변경: Codex | 2026-12-15T14:56:46+09:00 | iOS 공유 프레임워크의 고유 식별자 요구와 검증 범위를 정의한다.\n- 변경: Codex | 2026-12-15T15:09:26+09:00 | 다섯 프레임워크의 기기용 빌드와 plist 검사 결과를 기록한다.\n- 변경: Codex | 2026-12-15T17:56:51+09:00 | iOS Qt 어댑터의 정적 연결과 공유 프레임워크 경계를 갱신.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T14:56:46+09:00 | iOS 공유 프레임워크의 고유 식별자 요구와 검증 범위를 정의한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T15:09:26+09:00 | 다섯 프레임워크의 기기용 빌드와 plist 검사 결과를 기록한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T17:56:51+09:00 | iOS Qt 어댑터의 정적 연결과 공유 프레임워크 경계를 갱신.",
+          "checked": null
+        }
+      ],
+      "id": "b000056"
     }
   ],
   "outline": [
@@ -334,6 +446,22 @@
       "title": "Build and resource layout",
       "anchor": "build-and-resource-layout",
       "start_line": 1
+    },
+    {
+      "block_id": "b000045",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "iOS 프레임워크 식별 계약",
+      "anchor": "ios-프레임워크-식별-계약",
+      "start_line": 76
+    },
+    {
+      "block_id": "b000054",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 86
     }
   ],
   "indexes": {
@@ -358,6 +486,55 @@
         "text": "must not run those tests until they are moved to private resource workspaces.",
         "basis": "lexical_match",
         "context": "paragraph"
+      },
+      {
+        "block_id": "b000009",
+        "line": 23,
+        "text": "CTest로 실행하며 해당 테스트 타깃은 Qt Test를 링크하지 않는다. 백그라운드",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000029",
+        "line": 60,
+        "text": "파일 작업의 기존 열두 사례는 CTest 실행기와 형식이 지정된 신호 기록기로 유지한다. 파일시스템의 대소문자 조건에 따른 건너뛰기, 작업별 완료·실패 인자와 기존 대기 제한을 보존한다. 클립보드를 사용하는 GUI 검사는 별도 실행 환경에서 확인한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000031",
+        "line": 62,
+        "text": "드라이브의 기존 열여덟 단일 사례와 사진 병합 데이터 행 두 개는 사례별 새 임시 저장소를 만드는 CTest 실행기로 유지한다. 소스와 설치 소비자 양쪽에서 QtTest 링크를 제거하고 플랫폼별 건너뛰기와 resources 실행기를 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000035",
+        "line": 66,
+        "text": "모델 저장소의 CTest는 체크포인트 접두사, 텐서 서명과 손상된 디스크립터의 데이터 행을 유지한다. 행 또는 사례 전체를 선택할 수 있으며 소스와 설치 소비자의 임시 파일은 리소스 작업 공간에서 만든다. 검사는 합성 모델 파일의 분류와 보존을 다루며 모델 추론을 실행하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000037",
+        "line": 68,
+        "text": "공유 저장소 검사는 CTest에서 사례·데이터 행별로 선택하며, 콜백 내부에서 발생한 검증 실패를 소유 테스트에 다시 전달한다. 디렉터리 목록은 평면 단일 열의 인덱스, 행 삽입·삭제·이동, 데이터 변경과 영속 인덱스 일관성을 독립 검사한다. 이 검사는 범용 트리 모델과 fetch-more·드래그 앤 드롭의 전체 계약을 검증하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000039",
+        "line": 70,
+        "text": "미리보기 응답·취소 검사는 각 이미지 응답의 완료 신호를 유지하며 여덟 사례를 각각 별도 CTest와 임시 작업공간으로도 실행한다. 실패 시 미완료 응답에 취소를 요청하고 완료를 기다리며, 완료가 오지 않으면 작업 중인 객체의 사용 후 해제를 피하려고 프로세스 종료까지 남긴다. 캐시 경로 환경 변수는 검사 중 실패하더라도 원래 설정 여부와 값을 복원한다. 리소스 실행기는 일반 SIGTERM에 정리 코드를 실행하고 작업공간 경로를 기록한다. 강제 종료나 운영체제 I/O 정지에서는 정리를 보장하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000041",
+        "line": 72,
+        "text": "응답 수명 도우미는 GUI 없이 가짜 완료 신호를 발생시키는 네 사례로 완료 후 정리, 취소 후 완료 대기, 완료·기록기 부재 시 조기 삭제 방지를 확인한다. 이 검사는 실제 이미지 디코딩이나 GUI 실행의 성공을 뜻하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
       }
     ],
     "commands": [],
@@ -365,7 +542,7 @@
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true
