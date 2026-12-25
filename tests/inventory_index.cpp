@@ -80,6 +80,27 @@ int main(int argc, char **argv) {
                 "a large section must notice cancellation during publication");
         require(InventoryIndex::children(root, id, "Files/nested")->size() == 1,
                 "cancelled publication must roll back its partial changes");
+        // The third check runs inside the transaction after some rows have
+        // been rewritten. A failed host check must roll back like cancellation.
+        validations = 0;
+        bool rejected = false;
+        bool mappedSidecar = false;
+        try {
+            rejected = !InventoryIndex::publish(root, id, cancelled, [&] {
+                if (++validations == 3) {
+                    auto shared = InventoryIndex::path(root);
+                    shared += "-shm";
+                    mappedSidecar = fs::exists(shared);
+                    throw 17;
+                }
+                return true;
+            });
+        } catch (...) { require(false, "inventory observer escaped its publication"); }
+        require(rejected && validations == 3, "observer failure must reject this publication");
+        require(!mappedSidecar, "a removable inventory must not depend on the WAL shared-memory file");
+        auto retained = InventoryIndex::find(root, id, original.key);
+        require(retained && *retained && (*retained)->revision == original.revision,
+                "observer failure lost the last committed revision");
         require(!InventoryIndex::children(root, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "Files"),
                 "another container identity must not read this cache");
         require(!InventoryIndex::children(root, id, "../Models"), "traversal must be rejected");

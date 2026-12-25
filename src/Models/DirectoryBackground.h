@@ -1,4 +1,5 @@
 #pragma once
+#include "../AsyncResult.h"
 #include <QCoreApplication>
 #include <QFutureWatcher>
 #include <QPointer>
@@ -25,12 +26,19 @@ inline QThreadPool *directoryPool(QObject *owner)
     return local;
 }
 
-template<class Work,class Done> void directoryBackground(QObject *owner,Work work,Done done)
+// The watcher belongs to the model. Retire it before notifying the caller,
+// which may release the model or throw. A failed read still completes once.
+template<class Work,class Done> void directoryBackground(QObject *owner,Work work,Done done,
+                                                         std::invoke_result_t<Work> failure = {})
 {
     using Result=std::invoke_result_t<Work>;
     auto *watcher=new QFutureWatcher<Result>(owner);
-    QObject::connect(watcher,&QFutureWatcher<Result>::finished,owner,[watcher,done=std::move(done)]() mutable {
-        auto result=watcher->result(); watcher->deleteLater(); done(std::move(result));
+    QObject::connect(watcher,&QFutureWatcher<Result>::finished,owner,
+                     [watcher,done=std::move(done),failure=std::move(failure)]() mutable {
+        auto value=publishedResult(watcher->future());
+        watcher->deleteLater();
+        try { done(value ? std::move(*value) : std::move(failure)); }
+        catch (...) { qInfo("Directory background completion failed"); }
     });
     watcher->setFuture(QtConcurrent::run(directoryPool(owner),std::move(work)));
 }

@@ -85,6 +85,10 @@ struct Database {
             value = nullptr; fail(error);
         }
         sqlite3_busy_timeout(value, 250);
+        // An inventory can disappear with its volume. Avoid mapped database
+        // reads so the VFS can report an ordinary failure on the next access.
+        try { exec("PRAGMA mmap_size=0"); }
+        catch (...) { sqlite3_close(value); value = nullptr; throw; }
     }
     ~Database() { if (value) sqlite3_close(value); }
     void exec(const char *sql) {
@@ -217,8 +221,17 @@ InventoryIndex::Result<bool> InventoryIndex::publish(const fs::path &root, const
             Statement tables(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
             empty = tables.row() && tables.number(0) == 0;
         }
+        if (!empty) identity(db, id);
+        {
+            // This cache has one publisher. Keep readers on the prior
+            // committed snapshot and let SQLite checkpoint legacy WAL data.
+            // A busy migration must not replace the existing cache.
+            Statement journal(db, "PRAGMA journal_mode=DELETE");
+            if (!journal.row() || journal.string(0) != "delete")
+                fail("Inventory journal unavailable");
+        }
+        db.exec("PRAGMA synchronous=FULL");
         if (empty) {
-            db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
             db.exec("BEGIN IMMEDIATE; CREATE TABLE metadata(schema_version INTEGER NOT NULL,container_id TEXT NOT NULL);"
                     "CREATE TABLE sections(key TEXT PRIMARY KEY,directory TEXT UNIQUE NOT NULL,fingerprint TEXT NOT NULL,complete INTEGER NOT NULL);"
                     "CREATE TABLE entries(section TEXT NOT NULL,path TEXT PRIMARY KEY,parent TEXT NOT NULL,name TEXT NOT NULL,"
@@ -270,6 +283,7 @@ InventoryIndex::Result<bool> InventoryIndex::publish(const fs::path &root, const
         } catch (...) { try { db.exec("ROLLBACK"); } catch (...) {} throw; }
         return changed;
     } catch (const std::exception &error) { return std::unexpected(error.what()); }
+    catch (...) { return std::unexpected("Inventory publication callback failed"); }
 }
 
 InventoryIndex::Result<std::vector<InventoryEntry>> InventoryIndex::children(const fs::path &root,

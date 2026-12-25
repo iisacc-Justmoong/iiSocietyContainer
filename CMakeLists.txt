@@ -179,6 +179,7 @@ install(FILES "${society_core_metatypes}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/m
 target_sources(iiSocietyContainer INTERFACE
     "$<INSTALL_INTERFACE:$<$<BOOL:$<TARGET_PROPERTY:QT_CONSUMES_METATYPES>>:$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}/metatypes/${society_core_metatypes_name}>>")
 if(IISOCIETYCONTAINER_BUILD_GUI)
+    find_package(iiSDKCore 0.20 CONFIG REQUIRED COMPONENTS Runtime)
     find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Gui Concurrent Quick)
     # Qt 6.8 still advertises AGL, which recent macOS SDKs have removed.
     if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -236,7 +237,7 @@ if(IISOCIETYCONTAINER_BUILD_GUI)
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>")
     target_compile_definitions(iiSocietyContainerGui PRIVATE IISOCIETYCONTAINER_GUI_BUILD)
     target_link_libraries(iiSocietyContainerGui PUBLIC iiSocietyContainerSharing Qt6::Quick
-        PRIVATE Qt6::Concurrent iiFileProvider::iiFileProvider iiFileProvider::Native)
+        PRIVATE iiSDKCore::Runtime Qt6::Concurrent iiFileProvider::iiFileProvider iiFileProvider::Native)
     if(APPLE AND _qt_library_type STREQUAL "SHARED")
         target_link_options(iiSocietyContainerGui PRIVATE
             "LINKER:-reexport_library,$<TARGET_FILE:iiSocietyContainerSharing>")
@@ -485,6 +486,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         target_link_libraries(iiSocietyContainerPreviewCacheTests PRIVATE iiSocietyContainer::Gui)
         set_target_properties(iiSocietyContainerPreviewCacheTests PROPERTIES AUTOMOC ON)
         add_test(NAME iiSocietyContainer.preview_cache COMMAND ${_society_test_runner} $<TARGET_FILE:iiSocietyContainerPreviewCacheTests>)
+        add_test(NAME iiSocietyContainer.preview_core_only COMMAND ${_society_test_runner}
+            $<TARGET_FILE:iiSocietyContainerPreviewCacheTests> --core-only)
         set(_society_preview_cases
             nativeInformationCardDoesNotHideAnExistingLargeImageDecoder
             ordinaryFolderImagesHaveReadOnlyPreviewsWithoutACache

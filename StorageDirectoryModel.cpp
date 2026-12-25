@@ -25,8 +25,9 @@
 
 namespace iiSocietyContainer {
 namespace {
-template<class Work, class Done> void background(QObject *owner, Work work, Done done) {
-    detail::directoryBackground(owner,std::move(work),std::move(done));
+template<class Work, class Done> void background(QObject *owner, Work work, Done done,
+                                                 std::invoke_result_t<Work> failure = {}) {
+    detail::directoryBackground(owner,std::move(work),std::move(done),std::move(failure));
 }
 std::optional<SocietyDrive> containingDrive(QString path) {
     return FileOperations::containingDrive(path);
@@ -43,6 +44,7 @@ struct Listing {
     std::optional<SocietyDrive> drive;
     QJsonArray catalog;
     QString stamp;
+    bool failed = false;
 };
 bool isModelsFolder(const SocietyDrive *drive, const QString &folder) {
     if (!drive) return false;
@@ -428,7 +430,7 @@ void StorageDirectoryModel::activate(int index) {
             if (revision != m_revision || request != m_requestRevision) return;
             if (error.isEmpty()) emit activated(path, directory);
             else emit downloadFailed(error);
-        });
+        }, tr("Could not verify this file."));
         return;
     }
     if (m_status != Ready) return;
@@ -487,7 +489,7 @@ void StorageDirectoryModel::openCatalogDirectory(const QString &path) {
         if (revision != m_revision || request != m_requestRevision) return;
         if (error.isEmpty()) emit activated(path, true);
         else emit downloadFailed(error);
-    });
+    }, tr("Could not open the selected folder."));
 }
 void StorageDirectoryModel::openPath(const QString &path, bool materializeDirectory) {
     if (m_downloading && path == m_requestedPath) return;
@@ -525,7 +527,7 @@ void StorageDirectoryModel::openPath(const QString &path, bool materializeDirect
         m_downloading = false; emit downloadingChanged();
         if (r.ready) emit activated(path, r.directory);
         else emit downloadFailed(r.error);
-    });
+    }, OpenResult{.error=tr("Could not prepare the selected file.")});
 }
 void StorageDirectoryModel::checkRequest() {
     if (m_checkingRequest || !m_requestDrive || m_request.isEmpty()) return;
@@ -548,7 +550,7 @@ void StorageDirectoryModel::checkRequest() {
         refresh();
         if (status == "ready") emit activated(path, m_requestedDirectory);
         else emit downloadFailed(state.value("error").toString());
-    });
+    }, QJsonObject{{"state","failed"},{"error",tr("Could not check the file transfer.")}});
 }
 void StorageDirectoryModel::applyRows(const QList<QVariantMap> &rows) {
     if (rows == m_rows) return;
@@ -628,7 +630,15 @@ void StorageDirectoryModel::refresh() {
                 QTimer::singleShot(0, this, &StorageDirectoryModel::refresh);
                 return;
             }
-            m_running = false; m_drive = std::move(result.drive); m_catalog = std::move(result.catalog); m_catalogStamp = std::move(result.stamp);
+            m_running = false;
+            if (result.failed) {
+                // Preserve the last rows and watches, but do not authorize
+                // opening a stale resident row until a fresh listing arrives.
+                if (m_pending) QTimer::singleShot(0, this, &StorageDirectoryModel::refresh);
+                if (m_status != Null) { m_status = Null; emit statusChanged(); }
+                return;
+            }
+            m_drive = std::move(result.drive); m_catalog = std::move(result.catalog); m_catalogStamp = std::move(result.stamp);
             QStringList wanted{m_folder.toLocalFile()};
             if (m_drive) {
                 const auto sync = QDir(m_drive->rootPath()).filePath(".society-sync");
@@ -658,7 +668,7 @@ void StorageDirectoryModel::refresh() {
                 saveSnapshot(options, snapshot); return true;
             }, [](bool) {});
             if (m_pending) QTimer::singleShot(0, this, &StorageDirectoryModel::refresh);
-        });
+        }, Listing{.failed=true});
 }
 void StorageDirectoryModel::addWatches(QStringList paths, quint64 revision) {
     if (revision != m_revision || paths.isEmpty()) return;

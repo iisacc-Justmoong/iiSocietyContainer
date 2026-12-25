@@ -1,4 +1,5 @@
 #include "FileJobService.h"
+#include "../AsyncResult.h"
 #include "../Models/ContainerJobStorage.h"
 #include "../../FileOperations.h"
 #include <Job.h>
@@ -105,11 +106,18 @@ QString FileJobService::submit(Kind kind,const QString &container,const QString 
     auto promise=std::make_shared<QPromise<Event>>(); promise->start();
     auto *watcher=new QFutureWatcher<Event>(this);
     connect(watcher,&QFutureWatcher<Event>::resultReadyAt,this,[this,watcher,id](int index){
-        const auto event=watcher->resultAt(index);
-        if(event.recorded) { emit recorded(id); return; }
-        m_activePaths.remove(id); emit finished(id,event.path,event.error);
+        const auto event=detail::publishedResult(watcher->future(),index);
+        if (!event || !m_activePaths.contains(id)) return;
+        if (event->recorded) { emit recorded(id); return; }
+        m_activePaths.remove(id); emit finished(id,event->path,event->error);
     });
-    connect(watcher,&QFutureWatcher<Event>::finished,watcher,&QObject::deleteLater);
+    connect(watcher,&QFutureWatcher<Event>::finished,this,[this,watcher,id] {
+        watcher->deleteLater();
+        // Some jobs publish a durable ticket and fail before producing the
+        // terminal event. Release exactly once without replaying the effect.
+        if (m_activePaths.remove(id))
+            emit finished(id, {}, tr("File job interrupted. Check the item before retrying."));
+    });
     watcher->setFuture(promise->future());
     const auto jobDirectory=m_jobDirectory; const auto stop=lifetime->source.get_token();
     pool()->start([promise,id,operation,kind,container,source,argument,jobDirectory,stop]{
@@ -192,7 +200,9 @@ void FileJobService::inspect(const QString &ticket,const QString &jobId) {
     auto promise=std::make_shared<QPromise<Inspection>>(); promise->start();
     auto *watcher=new QFutureWatcher<Inspection>(this);
     connect(watcher,&QFutureWatcher<Inspection>::finished,this,[this,watcher,ticket] {
-        const auto result=watcher->result(); watcher->deleteLater();
+        const auto result=detail::publishedResult(watcher->future()).value_or(
+            Inspection{{},QStringLiteral("Could not inspect the file job.")});
+        watcher->deleteLater();
         emit inspected(ticket,result.state,result.error);
     });
     watcher->setFuture(promise->future());

@@ -1,4 +1,5 @@
 #include "DashboardFiles.h"
+#include "../AsyncResult.h"
 #include <iiFileProviderPresentation.h>
 #include <SocietyDrive.h>
 #include <SharedStorage.h>
@@ -247,7 +248,9 @@ void DashboardFiles::search()
     auto *watcher = new QFutureWatcher<Search>(this);
     m_searchWatcher = watcher;
     connect(watcher, &QFutureWatcher<Search>::finished, this, [this, watcher, revision, query] {
-        const auto result = watcher->result(); m_searchWatcher = nullptr; watcher->deleteLater(); m_searching = false; emit searchChanged();
+        const auto result = detail::publishedResult(watcher->future()).value_or(
+            Search{{}, tr("Could not search this drive.")});
+        m_searchWatcher = nullptr; watcher->deleteLater(); m_searching = false; emit searchChanged();
         if (revision == m_searchRevision) { m_matches = result.paths; m_completedQuery = query; m_error = result.error; emit filesChanged(); }
         const bool again = std::exchange(m_searchPending, false) || revision != m_searchRevision;
         if (again) m_searchDebounce.start();
@@ -272,9 +275,19 @@ void DashboardFiles::refresh()
     m_loading = true; emit loadingChanged();
     auto *watcher = new QFutureWatcher<Snapshot>(this);
     connect(watcher, &QFutureWatcher<Snapshot>::finished, this, [this, watcher, revision] {
-        const auto result = watcher->result();
+        const auto published = detail::publishedResult(watcher->future());
         watcher->deleteLater();
         if (revision != m_revision) return;
+        if (!published) {
+            // A failed scan cannot invalidate the last observed file set.
+            m_error = tr("Could not refresh files on this drive.");
+            m_loading = false;
+            if (std::exchange(m_refreshPending, false)) m_debounce.start();
+            emit filesChanged();
+            emit loadingChanged();
+            return;
+        }
+        const auto &result = *published;
         const auto watches = m_watches.files() + m_watches.directories();
         const QSet<QString> previous(watches.cbegin(), watches.cend());
         // Bound native watch resources. The periodic background scan covers

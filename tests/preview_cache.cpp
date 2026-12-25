@@ -191,6 +191,13 @@ public:
                 society_ctest::retirePreviewResponse(requests[i], i < completions.size() ? completions[i].get() : nullptr);
         });
         const auto current = StorageDirectoryModel::thumbnailUrl(source).path().mid(1);
+        // An embedding can retire its image owner while a decode is still
+        // queued. The following requests must complete without retaining or
+        // writing through the abandoned response.
+        for (unsigned i = 0; i < 2 * PreviewCache::workerCount(); ++i) {
+            std::unique_ptr<QQuickImageResponse> abandoned(provider.requestImageResponse(current, QSize(32, 32)));
+            abandoned->cancel();
+        }
         for (unsigned i = 0; i < 2 * PreviewCache::workerCount(); ++i) {
             requests.emplace_back(provider.requestImageResponse(current, QSize(64, 64)));
             CTEST_CHECK(requests.back());
@@ -224,6 +231,33 @@ public:
 };
 int main(int argc, char** argv)
 {
+    if (argc==2 && qstrcmp(argv[1],"--core-only")==0) {
+        // Ordinary and managed files take distinct decode paths. A valid PNG
+        // must still be available after an unsupported preview in each path.
+        QCoreApplication application(argc,argv);
+        // The native host owns no Qt clipboard. Querying it must not call
+        // QGuiApplication APIs or dereference an unavailable MIME source.
+        FileActions files;
+        if (files.canPaste()) return 6;
+        files.paste(QStringLiteral("unused"));
+        FileActions::copyFiles({QStringLiteral("unused")});
+        QTemporaryDir root(QDir::currentPath()+"/core-reader-XXXXXX");
+        if (!root.isValid()) return 1;
+        const auto drive=root.filePath("local.societycontainer");
+        if (!QDir().mkpath(drive) || !SocietyDrive::create(drive)) return 2;
+        PreviewCache cache;
+        for (const auto& folder:{root.path(),drive+"/Files"}) {
+            QFile vector(folder+"/vector.png");
+            if (!vector.open(QIODevice::WriteOnly) || vector.write(R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"><text x="0" y="12">sample</text></svg>)")<=0) return 3;
+            vector.close();
+            if (!cache.load(vector.fileName(),PreviewCache::HashPolicy::PreviewOnly).image.isNull()) return 4;
+            const auto target=folder+"/valid.png";
+            QImage png(4,4,QImage::Format_RGB32);
+            png.fill(Qt::blue);
+            if (!png.save(target) || cache.load(target,PreviewCache::HashPolicy::PreviewOnly).image.isNull()) return 5;
+        }
+        return 0;
+    }
     QGuiApplication application(argc, argv);
     society_ctest::CTestRunner runner(argc == 2 ? argv[1] : "");
     PreviewCacheTests tests;

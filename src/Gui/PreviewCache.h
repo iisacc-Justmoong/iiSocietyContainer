@@ -24,6 +24,8 @@ public:
     explicit PreviewProvider(QString directory = {});
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
 private:
-    std::shared_ptr<PreviewCache> m_cache;
+    // Backend owns bounded workers, independent of the Qt global pool.
+    struct Backend;
+    std::shared_ptr<Backend> m_backend;
 };
 }

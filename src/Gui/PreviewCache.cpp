@@ -1,5 +1,9 @@
 #include <iiFileProviderDevice.h>
 #include "PreviewCache.h"
+#include "../AsyncResult.h"
+#include <iiSDKCore/Runtime/Runtime.h>
+#include <QFutureWatcher>
+#include <QPromise>
 #include <iiFileProviderPresentation.h>
 #include <StorageDirectoryModel.h>
 #include <FileOperations.h>
@@ -7,6 +11,7 @@
 #include <QCryptographicHash>
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QImageReader>
@@ -17,14 +22,26 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <condition_variable>
-#include <deque>
-#include <functional>
 #include <mutex>
 #include <thread>
 
 namespace iiSocietyContainer {
 namespace {
+
+// An iiGUI window does not initialize Qt's font database. Some Qt handlers
+// (notably SVG with text) abort in a core-only process. Probe the actual
+// device before size(), scaling or read(), then reuse this reader so a path
+// change or misleading suffix cannot select a different plugin.
+bool preparePreviewReader(QImageReader& reader) {
+    if (qobject_cast<QGuiApplication*>(QCoreApplication::instance())) return true;
+    reader.setDecideFormatFromContent(true);
+    const auto format=reader.format().toLower();
+    return format=="png" || format=="jpeg" || format=="jpg" || format=="gif" || format=="webp"
+        || format=="bmp" || format=="tif" || format=="tiff" || format=="tga" || format=="wbmp"
+        || format=="ico" || format=="icns" || format=="heic" || format=="heif" || format=="avif"
+        || format=="ppm" || format=="pgm" || format=="pbm" || format=="xbm" || format=="xpm";
+}
+
 std::array<std::mutex, 64> entryLocks;
 std::mutex pruneLock;
 constexpr qint64 cacheBudget = 512ll * 1024 * 1024;
@@ -37,72 +54,77 @@ void prune(const QString &directory) {
         if (total > cacheBudget) iiFileProvider::FileDevice::remove(file.absoluteFilePath());
     }
 }
-// Standard C++ executor, independent of Qt's global pool and sync/hash workers.
-class Workers {
-public:
-    Workers() {
-        for (unsigned i = 0; i < PreviewCache::workerCount(); ++i) threads.emplace_back([this] {
-            for (;;) {
-                std::function<void()> job;
-                { std::unique_lock lock(mutex); ready.wait(lock, [this] { return stopping || !queue.empty(); });
-                  if (stopping && queue.empty()) return;
-                  job = std::move(queue.front()); queue.pop_front(); }
-                job();
-            }
-        });
-    }
-    ~Workers() { shutdown(); }
-    void shutdown() {
-        { std::lock_guard lock(mutex); stopping = true; }
-        ready.notify_all();
-        for (auto &thread : threads)
-            if (thread.joinable()) thread.join(); // Join while Qt/CRT DLLs are still loaded.
-        threads.clear();
-    }
-    void submit(std::function<void()> work) {
-        { std::lock_guard lock(mutex); queue.push_back(std::move(work)); } ready.notify_one();
-    }
-private:
-    std::mutex mutex;
-    std::condition_variable ready;
-    std::deque<std::function<void()>> queue;
-    bool stopping = false;
-    // Destroy/join before the queue and its synchronization primitives.
-    // NDK r27 does not expose std::jthread. The pool already owns its stop
-    // condition, so explicit std::thread joining preserves the same lifetime.
-    std::vector<std::thread> threads;
-};
-Workers &workers() {
-    static Workers pool;
-    static const bool registered = [] {
-        qAddPostRoutine([] { pool.shutdown(); });
-        return true;
-    }();
-    (void)registered;
-    return pool;
-}
+// A worker only owns the promise, never a QObject or its address. The watcher
+// disconnects on destruction, including when the engine abandons a request
+// before decoding starts. A cancelled response still emits one completion.
 class Response final : public QQuickImageResponse {
 public:
-    Response(std::shared_ptr<PreviewCache> cache, QString id, QSize size) {
-        workers().submit([this, cache = std::move(cache), id = std::move(id), size] {
-            try {
-                const auto path = QString::fromUtf8(QByteArray::fromBase64(id.section('/', 0, 0).toLatin1(), QByteArray::Base64UrlEncoding));
-                const auto expected = StorageDirectoryModel::thumbnailUrl(path).path().mid(1);
-                if (!cancelled && id == expected) {
-                    image = cache->load(path, PreviewCache::HashPolicy::PreviewOnly).image;
-                    if (size.isValid() && !image.isNull()) image = image.scaled(size.boundedTo(QSize(512, 512)), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-                }
-            } catch (...) { image = {}; }
-            QMetaObject::invokeMethod(this, [this] { emit finished(); }, Qt::QueuedConnection);
-        });
+    explicit Response(QFuture<QImage> result) : future(std::move(result)), watcher(this) {
+        connect(&watcher, &QFutureWatcher<QImage>::finished, this, &QQuickImageResponse::finished);
+        watcher.setFuture(future);
     }
-    void cancel() override { cancelled = true; }
-    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(image); }
+
+    // A late cancellation must suppress an already published texture as well.
+    ~Response() override { cancel(); }
+    void cancel() override {
+        cancelled = true;
+        auto request = future;
+        request.cancel();
+    }
+    QQuickTextureFactory *textureFactory() const override {
+        if (cancelled) return nullptr;
+        const auto image = detail::publishedResult(future);
+        return !image || image->isNull() ? nullptr : QQuickTextureFactory::textureFactoryForImage(*image);
+    }
 private:
+    const QFuture<QImage> future;
+    QFutureWatcher<QImage> watcher;
     std::atomic_bool cancelled = false;
-    QImage image;
 };
 }
+
+// Each provider owns a bounded executor. Failed initialization leaves the
+// next request free to retry. Jobs retain only their inputs, so retiring the
+// provider drains its queue without a cycle or access to a retired response.
+struct PreviewProvider::Backend final {
+    explicit Backend(QString directory) : cache(std::make_shared<PreviewCache>(std::move(directory))) {}
+
+    // Concurrent callers share the executor. Admission failure completes an
+    // empty future on the normal Qt notification path, without decoding inline.
+    QFuture<QImage> submit(const QString &id, const QSize &size) {
+        auto result = std::make_shared<QPromise<QImage>>();
+        result->start();
+        auto future = result->future();
+        try {
+            std::lock_guard lock(mutex);
+            if (!workers) workers = std::make_unique<ii::runtime::Runtime>(
+                ii::runtime::RuntimeOptions{.workers = PreviewCache::workerCount()});
+            if (workers->post([cache = cache, result, id, size] {
+                try {
+                    if (!result->isCanceled()) {
+                        const auto path = QString::fromUtf8(QByteArray::fromBase64(
+                            id.section('/', 0, 0).toLatin1(), QByteArray::Base64UrlEncoding));
+                        const auto expected = StorageDirectoryModel::thumbnailUrl(path).path().mid(1);
+                        if (!result->isCanceled() && id == expected) {
+                            auto image = cache->load(path, PreviewCache::HashPolicy::PreviewOnly).image;
+                            if (size.isValid() && !image.isNull() && !result->isCanceled())
+                                image = image.scaled(size.boundedTo(QSize(512, 512)), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                            if (!result->isCanceled()) result->addResult(std::move(image));
+                        }
+                    }
+                } catch (...) { /* An unreadable preview has no texture. */ }
+                result->finish();
+            })) return future;
+        } catch (...) { /* Thread creation or task allocation failed before admission. */ }
+        result->finish();
+        return future;
+    }
+private:
+    std::shared_ptr<PreviewCache> cache;
+    std::mutex mutex;
+    std::unique_ptr<ii::runtime::Runtime> workers;
+};
+
 unsigned PreviewCache::workerCount() {
     const auto cores = std::max(1u, std::thread::hardware_concurrency());
 #if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
@@ -127,7 +149,7 @@ PreviewCache::Result PreviewCache::load(const QString &path, HashPolicy policy) 
         if (policy != HashPolicy::PreviewOnly || !m_directory.isEmpty()
             || !qEnvironmentVariableIsEmpty("IISOCIETY_FILE_CACHE_DIRECTORY")) return result;
         QImageReader reader(path); reader.setAutoTransform(true);
-        const auto dimensions = reader.size();
+        const auto dimensions = preparePreviewReader(reader) ? reader.size() : QSize{};
         if (!dimensions.isValid() || qint64(dimensions.width()) * dimensions.height() > 32ll * 1024 * 1024
             || QFileInfo(path).size() > 256ll * 1024 * 1024) return result;
         reader.setScaledSize(dimensions.scaled(QSize(512, 512), Qt::KeepAspectRatio));
@@ -166,6 +188,7 @@ PreviewCache::Result PreviewCache::load(const QString &path, HashPolicy policy) 
             if (intact) {
                 QBuffer buffer(&previewBytes); buffer.open(QIODevice::ReadOnly);
                 QImageReader reader(&buffer, "PNG");
+                reader.setAutoDetectImageFormat(false);
                 if (reader.size().isValid() && reader.size().width() <= 512 && reader.size().height() <= 512) result.image = reader.read();
             }
             if (!result.image.isNull() && StorageDirectoryModel::thumbnailUrl(path) == url) {
@@ -181,14 +204,25 @@ PreviewCache::Result PreviewCache::load(const QString &path, HashPolicy policy) 
         try { presentation = iiFileProvider::native::Presentation::prepare(std::filesystem::path(path.toStdU16String())); } catch (...) {}
         if (presentation) {
             const auto &bytes = presentation->preview.bytes;
-            auto image = QImage::fromData(reinterpret_cast<const uchar *>(bytes.data()), qsizetype(bytes.size()));
-            if (presentation->preview.kind == "information") information = std::move(image);
-            else result.image = std::move(image);
+            // Provider cards may be SVG even for ordinary plain text files.
+            // Keep the owning record alive until the borrowed buffer is read.
+            if (!bytes.empty() && bytes.size() <= 4 * 1024 * 1024) {
+                auto data = QByteArray::fromRawData(reinterpret_cast<const char *>(bytes.data()), qsizetype(bytes.size()));
+                QBuffer buffer(&data);
+                if (buffer.open(QIODevice::ReadOnly)) {
+                    QImageReader reader(&buffer);
+                    const auto size = preparePreviewReader(reader) ? reader.size() : QSize{};
+                    if (size.isValid() && qint64(size.width()) * size.height() <= 32ll * 1024 * 1024) {
+                        if (presentation->preview.kind == "information") information = reader.read();
+                        else result.image = reader.read();
+                    }
+                }
+            }
         }
     }
     if (result.image.isNull()) {
         QImageReader reader(path); reader.setAutoTransform(true);
-        const auto dimensions = reader.size();
+        const auto dimensions = preparePreviewReader(reader) ? reader.size() : QSize{};
         if (dimensions.isValid() && qint64(dimensions.width()) * dimensions.height() <= 32ll * 1024 * 1024
             && QFileInfo(path).size() <= 256ll * 1024 * 1024) {
             reader.setScaledSize(dimensions.scaled(QSize(512, 512), Qt::KeepAspectRatio));
@@ -225,6 +259,6 @@ PreviewCache::Result PreviewCache::load(const QString &path, HashPolicy policy) 
     if (++writes % 32 == 0) prune(directory);
     return result;
 }
-PreviewProvider::PreviewProvider(QString directory) : m_cache(std::make_shared<PreviewCache>(std::move(directory))) {}
-QQuickImageResponse *PreviewProvider::requestImageResponse(const QString &id, const QSize &size) { return new Response(m_cache, id, size); }
+PreviewProvider::PreviewProvider(QString directory) : m_backend(std::make_shared<Backend>(std::move(directory))) {}
+QQuickImageResponse *PreviewProvider::requestImageResponse(const QString &id, const QSize &size) { return new Response(m_backend->submit(id, size)); }
 }

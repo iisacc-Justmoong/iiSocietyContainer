@@ -337,7 +337,12 @@ void StorageModelCatalog::refresh()
     if (!m_hasSnapshot) { m_loading = true; emit loadingChanged(); }
     const auto snapshotResult = std::make_shared<Snapshot>();
     const auto directory = m_directory; const auto cancel = m_cancel;
-    auto *worker = QThread::create([snapshotResult, directory, cancel] { *snapshotResult = scan(directory, cancel); });
+    auto *worker = QThread::create([snapshotResult, directory, cancel] {
+        // An unavailable model directory is one failed refresh. The owner
+        // must still receive finished and service any pending refresh.
+        try { *snapshotResult = scan(directory, cancel); }
+        catch (...) { snapshotResult->error = tr("Could not read the model catalog."); }
+    });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &QThread::finished, this, [this, snapshotResult, revision] {
         const auto &snapshot = *snapshotResult;

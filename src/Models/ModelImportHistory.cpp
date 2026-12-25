@@ -131,6 +131,8 @@ void ModelImportService::loadJobHistory(bool append)
                 result->items.append(describe(items[index]));
         } catch (const std::exception &failure) {
             result->error = QString::fromUtf8(failure.what());
+        } catch (...) {
+            result->error = tr("Could not read model import history.");
         }
     });
     connect(m_historyWorker, &QThread::finished, this, [this, result] {

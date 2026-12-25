@@ -170,10 +170,18 @@ bool ModelImportService::organizeModels()
     m_organizationError.clear();
     m_organizationStatus = tr("Organizing models by type…");
     m_organizationWorker = QThread::create([root, report, cancelled, stop] {
-        QString error;
-        const auto store = iiSocietyContainer::ModelStore::open(root, &error);
-        if (store) *report = store->organize(cancelled.get(), stop);
-        else report->errors.append(error);
+        // Nothing may escape the QThread entry point, including a provider
+        // failure before a ModelStore has been obtained.
+        try {
+            QString error;
+            const auto store = iiSocietyContainer::ModelStore::open(root, &error);
+            if (store) *report = store->organize(cancelled.get(), stop);
+            else report->errors.append(error);
+        } catch (const std::exception &failure) {
+            report->errors.append(QString::fromUtf8(failure.what()));
+        } catch (...) {
+            report->errors.append(tr("Could not organize models."));
+        }
     });
     connect(m_organizationWorker, &QThread::finished, this, [this, root, report] {
         m_organizationWorker->deleteLater(); m_organizationWorker = nullptr; m_organizationCancelled.reset();
@@ -206,6 +214,8 @@ bool ModelImportService::recategorize(const QString &path, const QString &catego
     m_progress = 0;
     m_status = tr("Moving model to %1…").arg(iiSocietyContainer::modelTypeName(*type));
     m_worker = QThread::create([this, root, path, type, result, cancelled, recordingStop] {
+      // Preserve a completed move when a later catalog operation fails.
+      try {
         QString error;
         const auto drive = SocietyDrive::open(root, &error);
         if (!drive) { result->second = error; return; }
@@ -315,6 +325,11 @@ bool ModelImportService::recategorize(const QString &path, const QString &catego
                 QThread::msleep(100);
             }
         }
+      } catch (const std::exception &failure) {
+        result->second = QString::fromUtf8(failure.what());
+      } catch (...) {
+        result->second = tr("The file provider could not complete the category change.");
+      }
     });
     connect(m_worker, &QThread::finished, this, [this, root, path, result, cancelled] {
         m_worker->deleteLater(); m_worker = nullptr; m_cancelled.reset();
@@ -795,6 +810,8 @@ bool ModelImportService::startImport(QList<ModelImportSource> sources, const QSt
         else jobs->finish(bytes(jobId));
       } catch (const std::exception &failure) {
         result->errors.append(tr("The job could not be completed: %1").arg(QString::fromUtf8(failure.what())));
+      } catch (...) {
+        result->errors.append(tr("The file provider could not complete the import."));
       }
     });
     connect(m_worker, &QThread::finished, this, [this, root, result, cancelled, jobId] {

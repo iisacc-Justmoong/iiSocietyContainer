@@ -1,4 +1,5 @@
 #include "FileActions.h"
+#include "src/AsyncResult.h"
 #include "FileOperations.h"
 #include <QClipboard>
 #include <QDir>
@@ -9,12 +10,44 @@
 #include <QMimeData>
 #include <QPointer>
 #include <QThreadPool>
+#include <QThread>
 #include <QtConcurrent/QtConcurrentRun>
 #include <exception>
 #include <utility>
 
 namespace iiSocietyContainer {
 namespace {
+// A native iiGUI window may coexist with only QCoreApplication. Qt owns
+// its clipboard on the GUI thread, and may return null even on that thread.
+QClipboard *availableClipboard() {
+    const auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
+    return app && app->thread() == QThread::currentThread() ? QGuiApplication::clipboard() : nullptr;
+}
+// Read one snapshot. A previous canPaste() answer does not establish that
+// a new clipboard owner still supplies the same MIME data or URLs.
+QStringList clipboardPaths() {
+    auto *clipboard = availableClipboard();
+    const auto *mime = clipboard ? clipboard->mimeData() : nullptr;
+    if (!mime) return {};
+    const auto urls = mime->urls();
+    if (urls.isEmpty() || urls.size() > 128) return {};
+    QStringList paths;
+    for (const auto &url : urls) {
+        if (!url.isLocalFile() || url.toLocalFile().isEmpty()) return {};
+        paths.append(url.toLocalFile());
+    }
+    return paths;
+}
+bool publishClipboardFiles(const QStringList &paths) {
+    auto *clipboard = availableClipboard();
+    if (!clipboard) return false;
+    QList<QUrl> urls;
+    for (const auto &path : paths) urls.append(QUrl::fromLocalFile(path));
+    auto *mime = new QMimeData;
+    mime->setUrls(urls);
+    clipboard->setMimeData(mime);
+    return true;
+}
 QThreadPool *operationPool() {
     static QPointer<QThreadPool> pool;
     if (!pool) {
@@ -59,7 +92,9 @@ private:
         m_started = true;
         if (m_operation == Clipboard || m_operation == Share) {
             QString error;
-            if (m_operation == Clipboard) FileActions::copyFiles({m_source});
+            if (m_operation == Clipboard) {
+                if (!publishClipboardFiles({m_source})) error = tr("The clipboard is unavailable.");
+            }
             else FileActions::shareFiles({m_source}, &error);
             finish(m_source, error); return;
         }
@@ -68,7 +103,8 @@ private:
         const auto operation = m_operation;
         auto *watcher = new QFutureWatcher<FileOperations::Result>(this);
         connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
-            const auto result = watcher->result();
+            const auto result = detail::publishedResult(watcher->future()).value_or(
+                FileOperations::Result{{}, tr("The file operation was interrupted. Check the file before retrying.")});
             finish(result.path, result.error);
         });
         watcher->setFuture(QtConcurrent::run(operationPool(), [source, argument, operation, sources] {
@@ -105,7 +141,8 @@ private:
 };
 
 FileActions::FileActions(QObject *parent) : QObject(parent) {
-    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FileActions::clipboardChanged);
+    if (auto *clipboard = availableClipboard())
+        connect(clipboard, &QClipboard::dataChanged, this, &FileActions::clipboardChanged);
 }
 FileActions::~FileActions() = default;
 void FileActions::setPath(const QString &path) {
@@ -119,7 +156,7 @@ void FileActions::setPath(const QString &path) {
     if (path.isEmpty()) return;
     auto *watcher = new QFutureWatcher<PathCapabilities>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, epoch] {
-        const auto capabilities = watcher->result();
+        const auto capabilities = detail::publishedResult(watcher->future()).value_or(PathCapabilities{});
         watcher->deleteLater();
         if (epoch != m_pathEpoch) return;
         m_editable = capabilities.editable;
@@ -153,16 +190,22 @@ bool FileActions::busyForPath(const QString &path) const {
 bool FileActions::editable() const { return m_editable; }
 bool FileActions::inDeleted() const { return m_inDeleted; }
 bool FileActions::canPaste() const {
-    const auto *mime = QGuiApplication::clipboard()->mimeData();
-    if (!mime || mime->urls().isEmpty() || mime->urls().size() > 128) return false;
-    for (const auto &url : mime->urls()) if (!url.isLocalFile()) return false;
-    return true;
+    return !clipboardPaths().isEmpty();
 }
 void FileActions::copyFiles(const QStringList &paths) {
-    QList<QUrl> urls; for (const auto &path : paths) urls.append(QUrl::fromLocalFile(path));
-    auto *mime = new QMimeData; mime->setUrls(urls); QGuiApplication::clipboard()->setMimeData(mime);
+    (void)publishClipboardFiles(paths);
 }
-void FileActions::copyPath() { if (!m_path.isEmpty()) { QGuiApplication::clipboard()->setText(m_path); m_status = tr("Path copied."); m_error.clear(); emit changed(); } }
+void FileActions::copyPath() {
+    if (m_path.isEmpty()) return;
+    if (auto *clipboard = availableClipboard()) {
+        clipboard->setText(m_path);
+        m_status = tr("Path copied.");
+        m_error.clear();
+    } else {
+        m_status = m_error = tr("The clipboard is unavailable.");
+    }
+    emit changed();
+}
 void FileActions::copy() { begin(Clipboard, m_path); }
 void FileActions::duplicate() { begin(Duplicate, m_path); }
 void FileActions::rename(const QString &name) { begin(Rename, m_path, name); }
@@ -176,9 +219,8 @@ void FileActions::restoreTo(const QUrl &folder) {
 }
 void FileActions::share() { begin(Share, m_path); }
 void FileActions::paste(const QString &folder) {
-    if (!canPaste()) return;
-    QStringList sources;
-    for (const auto &url : QGuiApplication::clipboard()->mimeData()->urls()) sources.append(url.toLocalFile());
+    const auto sources = clipboardPaths();
+    if (sources.isEmpty()) return;
     begin(Paste, sources.first(), folder, sources);
 }
 void FileActions::begin(Operation operation, const QString &source, const QString &argument, const QStringList &sources) {

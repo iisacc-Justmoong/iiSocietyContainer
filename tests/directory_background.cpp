@@ -1,5 +1,6 @@
 #include "src/Models/DirectoryBackground.h"
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QProcess>
@@ -7,9 +8,35 @@
 #include "CTestSupport.h"
 #include <QThread>
 #include <memory>
+#include <stdexcept>
 
 class DirectoryBackgroundTests final {
 public:
+    // Retain the same owner and pool across a failed disk operation, a
+    // throwing notification and a successful operation. Every completion
+    // must run exactly once on the receiver thread.
+    void failedJobsDoNotBlockTheNextListing() {
+        QObject owner;
+        QList<int> delivered;
+        const auto receive = [&](int value) {
+            delivered.append(value);
+            if (value == 1) throw 7;
+        };
+        for (const auto input : {0, 1, 2}) {
+            iiSocietyContainer::detail::directoryBackground(&owner,[input] {
+                if (!input) throw std::runtime_error("unreadable directory");
+                return input;
+            }, receive);
+            QElapsedTimer elapsed;
+            elapsed.start();
+            while (delivered.size() <= input && elapsed.elapsed() < 5000) {
+                QCoreApplication::processEvents();
+                QThread::msleep(1);
+            }
+            CTEST_COMPARE(delivered.size(), input + 1);
+        }
+        CTEST_COMPARE(delivered, (QList<int>{0,1,2}));
+    }
     void applicationWaitsForDetachedViewWork() {
         QTemporaryDir fixture(QDir::temp().filePath("directory-worker-XXXXXX")); CTEST_CHECK(fixture.isValid());
         const auto completed=fixture.filePath("completed"), callback=fixture.filePath("callback");
@@ -35,6 +62,7 @@ int main(int argc,char **argv) {
     }
     society_ctest::CTestRunner runner;
     DirectoryBackgroundTests test;
+    runner.run("failedJobsDoNotBlockTheNextListing", [&] { test.failedJobsDoNotBlockTheNextListing(); });
     runner.run("applicationWaitsForDetachedViewWork", [&] { test.applicationWaitsForDetachedViewWork(); });
     return runner.result();
 }
