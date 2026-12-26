@@ -2,6 +2,7 @@
 #include <QDateTime>
 #include <QSet>
 #include <QHash>
+#include <QPointer>
 #include <algorithm>
 
 namespace iiSocietyContainer {
@@ -14,6 +15,7 @@ public:
     QHash<QString, qsizetype> positions;
     QString id, root, error;
     QVariantList input;
+    quint64 callbackFailures = 0;
     bool available = false, initialized = false;
 };
 AliasLookup *lookup(const Container *owner) {
@@ -21,6 +23,27 @@ AliasLookup *lookup(const Container *owner) {
         if (auto *index = dynamic_cast<AliasLookup *>(child)) return index;
     return nullptr;
 }
+
+// The private index holds the count without changing the exported object's
+// layout. A direct slot may release the container before throwing.
+template<class Publish>
+void notifyObservers(Container *owner, Publish publish) {
+    const QPointer<Container> guard(owner);
+    try { publish(); }
+    catch (...) {
+        if (!guard) return;
+        auto *index = lookup(owner);
+        if (!index) index = new AliasLookup(owner);
+        ++index->callbackFailures;
+    }
+}
+}
+quint64 Container::callbackFailureCount() const noexcept {
+    const auto *index = lookup(this);
+    return index ? index->callbackFailures : 0;
+}
+void Container::refresh() {
+    notifyObservers(this, [this] { emit refreshRequested(); });
 }
 void Container::synchronize(QString id, QString root, QVariantList aliases,
                            bool available, QString error) {
@@ -56,11 +79,12 @@ void Container::synchronize(QString id, QString root, QVariantList aliases,
     m_id = std::move(id); m_root = std::move(root); m_aliases = std::move(accepted);
     index->positions = std::move(positions);
     m_available = available; m_error = std::move(error); ++m_revision;
-    emit stateChanged();
+    notifyObservers(this, [this] { emit stateChanged(); });
 }
 void Container::setQuery(const QString &query) {
     if (m_query == query) return;
-    m_query = query; emit stateChanged();
+    m_query = query;
+    notifyObservers(this, [this] { emit stateChanged(); });
 }
 QVariantMap Container::alias(const QString &key) const {
     if (const auto *index = lookup(this)) {

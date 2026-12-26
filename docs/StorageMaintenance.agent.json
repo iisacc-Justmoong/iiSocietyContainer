@@ -10,11 +10,11 @@
   },
   "source": {
     "path": "docs/StorageMaintenance.md",
-    "sha256": "3d917189613a4cdabd74a0e1843e3c63ed128b77e455df52968f07ecc56cb6af",
-    "bytes": 10582,
-    "line_count": 163,
+    "sha256": "57389cba7bb5b739b01294cb3c55a95d88d25c8d3047fb6fdd5c8cc35c3c3161",
+    "bytes": 12459,
+    "line_count": 177,
     "encoding": "utf-8",
-    "language": "en"
+    "language": "ko"
   },
   "document": {
     "title": "Storage maintenance",
@@ -23,13 +23,13 @@
   },
   "blocks": [
     {
-      "level": 1,
-      "title": "Storage maintenance",
       "id": "b000001",
       "kind": "heading",
       "start_line": 1,
       "end_line": 1,
-      "raw": "# Storage maintenance\n"
+      "raw": "# Storage maintenance\n",
+      "level": 1,
+      "title": "Storage maintenance"
     },
     {
       "id": "b000002",
@@ -67,14 +67,14 @@
       "raw": "\n"
     },
     {
-      "language": "cpp",
-      "code": "#include <StorageMaintenance.h>\nusing iiSocietyContainer::StorageMaintenance;\nauto result = StorageMaintenance::runOnce(sourceDirectory, driveUuid);\nStorageMaintenance::monitor(sourceDirectory, driveUuid);\n",
-      "closed": true,
       "id": "b000007",
       "kind": "fenced_code",
       "start_line": 15,
       "end_line": 20,
-      "raw": "```cpp\n#include <StorageMaintenance.h>\nusing iiSocietyContainer::StorageMaintenance;\nauto result = StorageMaintenance::runOnce(sourceDirectory, driveUuid);\nStorageMaintenance::monitor(sourceDirectory, driveUuid);\n```\n"
+      "raw": "```cpp\n#include <StorageMaintenance.h>\nusing iiSocietyContainer::StorageMaintenance;\nauto result = StorageMaintenance::runOnce(sourceDirectory, driveUuid);\nStorageMaintenance::monitor(sourceDirectory, driveUuid);\n```\n",
+      "language": "cpp",
+      "code": "#include <StorageMaintenance.h>\nusing iiSocietyContainer::StorageMaintenance;\nauto result = StorageMaintenance::runOnce(sourceDirectory, driveUuid);\nStorageMaintenance::monitor(sourceDirectory, driveUuid);\n",
+      "closed": true
     },
     {
       "id": "b000008",
@@ -98,13 +98,13 @@
       "raw": "\n"
     },
     {
-      "level": 2,
-      "title": "Temporary file ownership",
       "id": "b000011",
       "kind": "heading",
       "start_line": 30,
       "end_line": 30,
-      "raw": "## Temporary file ownership\n"
+      "raw": "## Temporary file ownership\n",
+      "level": 2,
+      "title": "Temporary file ownership"
     },
     {
       "id": "b000012",
@@ -128,6 +128,11 @@
       "raw": "\n"
     },
     {
+      "id": "b000015",
+      "kind": "list",
+      "start_line": 34,
+      "end_line": 46,
+      "raw": "- Direct regular files with `.society-import-`, `.society-write-`,\n  `.iifile-stage-`, `.society-install-`, or `.society-extract-` prefixes at the\n  source root or beneath the nine known storage sections.\n- `.society-objects/staging/snapshot-*` directories containing only the owned\n  `payload` file, or empty snapshot directories. Unknown children preserve the\n  complete directory.\n- `.society-sync/transfers/<64 lowercase hex digits>.part` and\n  `.society-sync/transfers/provider-<UUID>.part`.\n- `.society-sync/uploads/<UUID>` regular files.\n- Direct regular `.society-sync/capability-<UUID>` and\n  `.society-sync/capability-<UUID>.link` files left by Windows storage capability\n  probes. Other capability names and suffixes are preserved. Probe operations\n  hold their shared lease on `.society-sync` for their complete lifetime.\n",
       "items": [
         {
           "marker": "-",
@@ -154,12 +159,7 @@
           "text": "Direct regular `.society-sync/capability-<UUID>` and",
           "checked": null
         }
-      ],
-      "id": "b000015",
-      "kind": "list",
-      "start_line": 34,
-      "end_line": 46,
-      "raw": "- Direct regular files with `.society-import-`, `.society-write-`,\n  `.iifile-stage-`, `.society-install-`, or `.society-extract-` prefixes at the\n  source root or beneath the nine known storage sections.\n- `.society-objects/staging/snapshot-*` directories containing only the owned\n  `payload` file, or empty snapshot directories. Unknown children preserve the\n  complete directory.\n- `.society-sync/transfers/<64 lowercase hex digits>.part` and\n  `.society-sync/transfers/provider-<UUID>.part`.\n- `.society-sync/uploads/<UUID>` regular files.\n- Direct regular `.society-sync/capability-<UUID>` and\n  `.society-sync/capability-<UUID>.link` files left by Windows storage capability\n  probes. Other capability names and suffixes are preserved. Probe operations\n  hold their shared lease on `.society-sync` for their complete lifetime.\n"
+      ]
     },
     {
       "id": "b000016",
@@ -211,13 +211,13 @@
       "raw": "\n"
     },
     {
-      "level": 2,
-      "title": "Finder metadata at owned roots",
       "id": "b000023",
       "kind": "heading",
       "start_line": 64,
       "end_line": 64,
-      "raw": "## Finder metadata at owned roots\n"
+      "raw": "## Finder metadata at owned roots\n",
+      "level": 2,
+      "title": "Finder metadata at owned roots"
     },
     {
       "id": "b000024",
@@ -241,13 +241,13 @@
       "raw": "\n"
     },
     {
-      "level": 2,
-      "title": "Log retention",
       "id": "b000027",
       "kind": "heading",
       "start_line": 76,
       "end_line": 76,
-      "raw": "## Log retention\n"
+      "raw": "## Log retention\n",
+      "level": 2,
+      "title": "Log retention"
     },
     {
       "id": "b000028",
@@ -271,13 +271,13 @@
       "raw": "\n"
     },
     {
-      "level": 2,
-      "title": "Standalone CLI",
       "id": "b000031",
       "kind": "heading",
       "start_line": 85,
       "end_line": 85,
-      "raw": "## Standalone CLI\n"
+      "raw": "## Standalone CLI\n",
+      "level": 2,
+      "title": "Standalone CLI"
     },
     {
       "id": "b000032",
@@ -301,14 +301,14 @@
       "raw": "\n"
     },
     {
-      "language": "sh",
-      "code": "iiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> --once\niiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> \\\n  --watch --interval-seconds 300\n",
-      "closed": true,
       "id": "b000035",
       "kind": "fenced_code",
       "start_line": 89,
       "end_line": 95,
-      "raw": "```sh\niiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> --once\niiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> \\\n  --watch --interval-seconds 300\n```\n"
+      "raw": "```sh\niiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> --once\niiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> \\\n  --watch --interval-seconds 300\n```\n",
+      "language": "sh",
+      "code": "iiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> --once\niiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> \\\n  --watch --interval-seconds 300\n",
+      "closed": true
     },
     {
       "id": "b000036",
@@ -346,14 +346,14 @@
       "raw": "\n"
     },
     {
-      "language": "json",
-      "code": "{\"tempRemoved\":3,\"logsRemoved\":2,\"cacheRemoved\":1,\"bytesRemoved\":2048,\"skippedBusy\":1,\"errors\":[]}\n",
-      "closed": true,
       "id": "b000041",
       "kind": "fenced_code",
       "start_line": 108,
       "end_line": 110,
-      "raw": "```json\n{\"tempRemoved\":3,\"logsRemoved\":2,\"cacheRemoved\":1,\"bytesRemoved\":2048,\"skippedBusy\":1,\"errors\":[]}\n```\n"
+      "raw": "```json\n{\"tempRemoved\":3,\"logsRemoved\":2,\"cacheRemoved\":1,\"bytesRemoved\":2048,\"skippedBusy\":1,\"errors\":[]}\n```\n",
+      "language": "json",
+      "code": "{\"tempRemoved\":3,\"logsRemoved\":2,\"cacheRemoved\":1,\"bytesRemoved\":2048,\"skippedBusy\":1,\"errors\":[]}\n",
+      "closed": true
     },
     {
       "id": "b000042",
@@ -391,13 +391,13 @@
       "raw": "\n"
     },
     {
-      "level": 2,
-      "title": "Build and verification",
       "id": "b000047",
       "kind": "heading",
       "start_line": 124,
       "end_line": 124,
-      "raw": "## Build and verification\n"
+      "raw": "## Build and verification\n",
+      "level": 2,
+      "title": "Build and verification"
     },
     {
       "id": "b000048",
@@ -421,14 +421,14 @@
       "raw": "\n"
     },
     {
-      "language": "cmake",
-      "code": "find_package(iiSocietyContainer CONFIG REQUIRED COMPONENTS Maintenance)\ntarget_link_libraries(your_tool PRIVATE iiSocietyContainer::Maintenance)\n",
-      "closed": true,
       "id": "b000051",
       "kind": "fenced_code",
       "start_line": 128,
       "end_line": 131,
-      "raw": "```cmake\nfind_package(iiSocietyContainer CONFIG REQUIRED COMPONENTS Maintenance)\ntarget_link_libraries(your_tool PRIVATE iiSocietyContainer::Maintenance)\n```\n"
+      "raw": "```cmake\nfind_package(iiSocietyContainer CONFIG REQUIRED COMPONENTS Maintenance)\ntarget_link_libraries(your_tool PRIVATE iiSocietyContainer::Maintenance)\n```\n",
+      "language": "cmake",
+      "code": "find_package(iiSocietyContainer CONFIG REQUIRED COMPONENTS Maintenance)\ntarget_link_libraries(your_tool PRIVATE iiSocietyContainer::Maintenance)\n",
+      "closed": true
     },
     {
       "id": "b000052",
@@ -480,13 +480,13 @@
       "raw": "\n"
     },
     {
-      "level": 2,
-      "title": "파일 제공자 임시 스냅샷과 실제 사용량",
       "id": "b000059",
       "kind": "heading",
       "start_line": 147,
       "end_line": 147,
-      "raw": "## 파일 제공자 임시 스냅샷과 실제 사용량\n"
+      "raw": "## 파일 제공자 임시 스냅샷과 실제 사용량\n",
+      "level": 2,
+      "title": "파일 제공자 임시 스냅샷과 실제 사용량"
     },
     {
       "id": "b000060",
@@ -557,6 +557,116 @@
       "start_line": 163,
       "end_line": 163,
       "raw": "Python 소비자는 설치된 `storage_maintenance.StorageMaintenance`의 `cleanup_provider_snapshots(root, identifier)`를 사용할 수 있다. 이 인터페이스는 네이티브 도구를 호출하므로 같은 식별자와 잠금 정책을 적용하며, 실행 실패나 오류 보고서를 `StorageMaintenanceError`로 전달한다. 다른 Python 저장소 구현이나 별도 정리 정책은 만들지 않는다.\n"
+    },
+    {
+      "id": "b000070",
+      "kind": "blank",
+      "start_line": 164,
+      "end_line": 164,
+      "raw": "\n"
+    },
+    {
+      "id": "b000071",
+      "kind": "heading",
+      "start_line": 165,
+      "end_line": 165,
+      "raw": "## 감시 등록과 출력의 개별 실패\n",
+      "level": 2,
+      "title": "감시 등록과 출력의 개별 실패"
+    },
+    {
+      "id": "b000072",
+      "kind": "blank",
+      "start_line": 166,
+      "end_line": 166,
+      "raw": "\n"
+    },
+    {
+      "id": "b000073",
+      "kind": "list",
+      "start_line": 167,
+      "end_line": 170,
+      "raw": "- `StorageMaintenance::tryMonitor`는 `active`, `maintenanceOnly`, `unavailable` 중 하나를 반환한다. 각각 정기 정리와 미리보기 감시 등록, 정기 정리만 등록, 정기 정리 등록 실패를 뜻한다. 이 값은 호출 시점의 등록 상태이다. 각 정리 결과가 필요하면 `runOnce`의 보고서를 사용한다.\n- 미리보기 감시 한도에 도달해도 정리 일정은 유지된다. 여유가 생기면 같은 경로와 식별자로 다시 등록해 미리보기 감시를 복구할 수 있다. 기존 `monitor` 진입점도 이 동작을 따르며 라이브러리는 호스트의 진단 스트림에 직접 기록하지 않는다.\n- 데스크톱 도구는 iiSDKCore의 [출력 스트림 API](../../iiSDKCore/docs/io.md)를 사용한다. `--watch`의 보고서 수신자가 연결을 닫아도 다음 주기에 새 정리를 진행한다. 이전 보고서 전송이나 같은 정리를 즉시 반복하지 않는다. 경로·식별자 검증 오류와 정리 자체의 오류는 기존처럼 종료 코드 1을 반환한다. `--once`에서 보고서 출력에 실패하면 코드 1, 인수 오류는 코드 2이다.\n- `iiSocietyContainer.maintenance`는 미리보기 감시 한도를 채운 상태에서 정리와 재등록을 확인한다. `iiSocietyContainer.maintenance_cli`는 임시 컨테이너에서 첫 보고서를 읽기 전에 파이프를 닫고 다음 주기의 파일 정리와 종료 신호 처리를 확인한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "`StorageMaintenance::tryMonitor`는 `active`, `maintenanceOnly`, `unavailable` 중 하나를 반환한다. 각각 정기 정리와 미리보기 감시 등록, 정기 정리만 등록, 정기 정리 등록 실패를 뜻한다. 이 값은 호출 시점의 등록 상태이다. 각 정리 결과가 필요하면 `runOnce`의 보고서를 사용한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "미리보기 감시 한도에 도달해도 정리 일정은 유지된다. 여유가 생기면 같은 경로와 식별자로 다시 등록해 미리보기 감시를 복구할 수 있다. 기존 `monitor` 진입점도 이 동작을 따르며 라이브러리는 호스트의 진단 스트림에 직접 기록하지 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "데스크톱 도구는 iiSDKCore의 [출력 스트림 API](../../iiSDKCore/docs/io.md)를 사용한다. `--watch`의 보고서 수신자가 연결을 닫아도 다음 주기에 새 정리를 진행한다. 이전 보고서 전송이나 같은 정리를 즉시 반복하지 않는다. 경로·식별자 검증 오류와 정리 자체의 오류는 기존처럼 종료 코드 1을 반환한다. `--once`에서 보고서 출력에 실패하면 코드 1, 인수 오류는 코드 2이다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "`iiSocietyContainer.maintenance`는 미리보기 감시 한도를 채운 상태에서 정리와 재등록을 확인한다. `iiSocietyContainer.maintenance_cli`는 임시 컨테이너에서 첫 보고서를 읽기 전에 파이프를 닫고 다음 주기의 파일 정리와 종료 신호 처리를 확인한다.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000074",
+      "kind": "blank",
+      "start_line": 171,
+      "end_line": 171,
+      "raw": "\n"
+    },
+    {
+      "id": "b000075",
+      "kind": "thematic_break",
+      "start_line": 172,
+      "end_line": 172,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000076",
+      "kind": "paragraph",
+      "start_line": 173,
+      "end_line": 173,
+      "raw": "수정: Codex (GPT-6) · 2026-12-26 02:30 KST · 정리 감시와 미리보기 접수 상태, 출력 단절 후의 정리 주기 및 종료 조건을 기록한다.\n"
+    },
+    {
+      "id": "b000077",
+      "kind": "blank",
+      "start_line": 174,
+      "end_line": 174,
+      "raw": "\n"
+    },
+    {
+      "id": "b000078",
+      "kind": "heading",
+      "start_line": 175,
+      "end_line": 175,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000079",
+      "kind": "blank",
+      "start_line": 176,
+      "end_line": 176,
+      "raw": "\n"
+    },
+    {
+      "id": "b000080",
+      "kind": "list",
+      "start_line": 177,
+      "end_line": 177,
+      "raw": "- 변경: Codex | 2026-12-26T02:30:52+09:00 | 정리 감시와 미리보기 접수 상태, 출력 단절 후의 정리 주기 및 종료 조건을 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-26T02:30:52+09:00 | 정리 감시와 미리보기 접수 상태, 출력 단절 후의 정리 주기 및 종료 조건을 기록한다.",
+          "checked": null
+        }
+      ]
     }
   ],
   "outline": [
@@ -615,6 +725,22 @@
       "title": "파일 제공자 임시 스냅샷과 실제 사용량",
       "anchor": "파일-제공자-임시-스냅샷과-실제-사용량",
       "start_line": 147
+    },
+    {
+      "block_id": "b000071",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "감시 등록과 출력의 개별 실패",
+      "anchor": "감시-등록과-출력의-개별-실패",
+      "start_line": 165
+    },
+    {
+      "block_id": "b000078",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 175
     }
   ],
   "indexes": {
@@ -648,6 +774,20 @@
         "context": "paragraph"
       },
       {
+        "block_id": "b000039",
+        "line": 104,
+        "text": "count, and error strings. Snapshot directories do not",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000039",
+        "line": 105,
+        "text": "increment the file count. Logical removed bytes do not measure APFS shared or",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
         "block_id": "b000061",
         "line": 149,
         "text": "현재 Society 저장소는 고정 크기 디스크 이미지가 아니라 일반 디렉터리 패키지이다. 실제 저장 장치 공간은 사용자 파일과 모델, 보존된 객체 이력, 동기화 자료 및 작업 중 임시 파일이 사용하는 만큼 필요하다. 운영체제의 논리 크기, 공유·압축 블록과 실제 할당량은 서로 다를 수 있다. 보존된 객체 이력은 임시 캐시가 아니며 이 유지보수에서 축소하거나 삭제하지 않는다.",
@@ -662,13 +802,6 @@
         "context": "paragraph"
       },
       {
-        "block_id": "b000063",
-        "line": 156,
-        "text": "보존한다. 디렉터리 조회가 실패한 경우에도 해당 스냅샷 전체를 보존한다. 각",
-        "basis": "lexical_match",
-        "context": "paragraph"
-      },
-      {
         "block_id": "b000065",
         "line": 159,
         "text": "일반 모니터는 위 정책을 정기 실행한다. 전체 유지보수를 실행하지 않고 파일 제공자 스냅샷만 정리하려면 같은 저장소 식별 검증과 잠금을 사용하는 `StorageMaintenance::runProviderSnapshotsOnce()` 또는 `iiSocietyContainerMaintenanceTool --root <절대 경로> --identifier <UUID> --once --provider-snapshots-only`를 사용한다. 이 단독 실행은 다른 캐시·로그·전송물을 정리하지 않는다. 보고된 `bytesRemoved`는 제거한 파일의 논리 크기이며 실제 디스크에서 반환된 공간의 보장은 아니다.",
@@ -676,20 +809,41 @@
         "context": "paragraph"
       },
       {
-        "block_id": "b000069",
-        "line": 163,
-        "text": "Python 소비자는 설치된 `storage_maintenance.StorageMaintenance`의 `cleanup_provider_snapshots(root, identifier)`를 사용할 수 있다. 이 인터페이스는 네이티브 도구를 호출하므로 같은 식별자와 잠금 정책을 적용하며, 실행 실패나 오류 보고서를 `StorageMaintenanceError`로 전달한다. 다른 Python 저장소 구현이나 별도 정리 정책은 만들지 않는다.",
+        "block_id": "b000073",
+        "line": 168,
+        "text": "- 미리보기 감시 한도에 도달해도 정리 일정은 유지된다. 여유가 생기면 같은 경로와 식별자로 다시 등록해 미리보기 감시를 복구할 수 있다. 기존 `monitor` 진입점도 이 동작을 따르며 라이브러리는 호스트의 진단 스트림에 직접 기록하지 않는다.",
         "basis": "lexical_match",
-        "context": "paragraph"
+        "context": "list"
+      },
+      {
+        "block_id": "b000073",
+        "line": 169,
+        "text": "- 데스크톱 도구는 iiSDKCore의 [출력 스트림 API](../../iiSDKCore/docs/io.md)를 사용한다. `--watch`의 보고서 수신자가 연결을 닫아도 다음 주기에 새 정리를 진행한다. 이전 보고서 전송이나 같은 정리를 즉시 반복하지 않는다. 경로·식별자 검증 오류와 정리 자체의 오류는 기존처럼 종료 코드 1을 반환한다. `--once`에서 보고서 출력에 실패하면 코드 1, 인수 오류는 코드 2이다.",
+        "basis": "lexical_match",
+        "context": "list"
       }
     ],
-    "commands": [],
-    "links": [],
+    "commands": [
+      {
+        "block_id": "b000035",
+        "language": "sh",
+        "code": "iiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> --once\niiSocietyContainerMaintenanceTool \\\n  --root /absolute/path/Society --identifier <drive-uuid> \\\n  --watch --interval-seconds 300\n"
+      }
+    ],
+    "links": [
+      {
+        "block_id": "b000073",
+        "label": "출력 스트림 API",
+        "target": "../../iiSDKCore/docs/io.md",
+        "kind": "relative",
+        "line": 169
+      }
+    ],
     "tables": []
   },
   "provenance": {
     "generator": "workspace-docs",
-    "version": "1.0.0+manual-sync",
+    "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true
   }

@@ -1,9 +1,11 @@
 #include "StorageMaintenance.h"
 #include <TemporaryLease.h>
+#include <iiFileProviderPresentation.h>
 #include "native_symlink.h"
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -17,6 +19,33 @@ void write(const fs::path& path, std::string_view bytes = "temporary") {
 }
 void manifest(const fs::path& root) {
     write(root / ".society-drive.json", R"({"type":"SocietyDrive","schemaVersion":1,"identifier":"ae1b5aa2-6219-45b5-b63a-70532d790027","sections":[]})");
+}
+// Occupy the provider's bounded watch list with temporary, inactive roots.
+// The independent maintenance scan must still run, with no writes to host
+// diagnostics. Reopening after releasing capacity should restore intake.
+void checkIntakeFailure(const fs::path& fixture, const fs::path& root) {
+    using iiFileProvider::native::Presentation;
+    std::vector<fs::path> watchers;
+    for (int i = 0; i < 128; ++i) {
+        const auto path = fixture / ("intake-" + std::to_string(i));
+        fs::create_directory(path);
+        Presentation::watch(path, {"Files"}, std::chrono::minutes(5), [] { return false; });
+        watchers.push_back(path);
+    }
+    std::ostringstream diagnostics;
+    auto* previous = std::clog.rdbuf(diagnostics.rdbuf());
+    try { StorageMaintenance::monitor(root, identity, std::chrono::seconds(1)); }
+    catch (...) { std::clog.rdbuf(previous); throw; }
+    std::clog.rdbuf(previous);
+    using Status = StorageMaintenance::MonitorStatus;
+    check(StorageMaintenance::tryMonitor(root, identity) == Status::maintenanceOnly, "watch limit must be visible");
+    for (int i = 0; i != 60 && fs::exists(root / ".society-write-wrong-identity"); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    check(!fs::exists(root / ".society-write-wrong-identity"), "scan blocked by intake refusal");
+    for (const auto& path : watchers) Presentation::unwatch(path);
+    check(diagnostics.str().empty(), "rejected presentation intake wrote to host diagnostics");
+    check(StorageMaintenance::tryMonitor(root, identity) == Status::active, "intake should recover on reopen");
+    check(StorageMaintenance::tryMonitor(fixture, identity) == Status::unavailable, "wrong root was admitted");
 }
 int main(int argc, char** argv) {
     if (argc != 2) return 1;
@@ -188,6 +217,7 @@ int main(int argc, char** argv) {
         const auto validManifest = root / ".society-drive.json";
         write(validManifest, R"({"type":"SocietyDrive","schemaVersion":1,"identifier":"ae1b5aa2-6219-45b5-b63a-70532d790027","identifier":"ae1b5aa2-6219-45b5-b63a-70532d790027"})");
         check(!StorageMaintenance::runOnce(root, identity).errors.empty(), "duplicate identity keys rejected"); manifest(root);
+        checkIntakeFailure(fixture, root);
         StorageMaintenance::monitor(root, identity, std::chrono::seconds(1));
         StorageMaintenance::monitor(root, identity, std::chrono::seconds(1));
         for (int i = 0; i != 60 && fs::exists(root / ".society-write-wrong-identity"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));

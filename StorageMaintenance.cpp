@@ -10,7 +10,6 @@
 #include <condition_variable>
 #include <cctype>
 #include <fstream>
-#include <iostream>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -513,7 +512,15 @@ public:
 };
 
 class Monitor final {
-    struct Registration { std::string id; std::chrono::seconds interval; std::chrono::steady_clock::time_point next; };
+    using Status = StorageMaintenance::MonitorStatus;
+    // Only the registry lock grants access to this record. The worker uses a
+    // copy of the identity and validates it again before each filesystem scan.
+    struct Registration {
+        std::string id;
+        std::chrono::seconds interval;
+        std::chrono::steady_clock::time_point next;
+        bool watching = false;
+    };
     std::mutex mutex;
     std::condition_variable changed;
     std::map<fs::path, Registration> registrations;
@@ -532,7 +539,10 @@ class Monitor final {
             }
             if (!due.empty()) {
                 lock.unlock();
-                for (const auto& [path, id] : due) StorageMaintenance::runOnce(path, id);
+                for (const auto& [path, id] : due) {
+                    try { (void)StorageMaintenance::runOnce(path, id); }
+                    catch (...) { /* Even report construction may fail. The next root is independent. */ }
+                }
                 lock.lock(); continue;
             }
             const auto previous = revision;
@@ -544,13 +554,18 @@ public:
         { std::lock_guard lock(mutex); stopping = true; }
         changed.notify_all(); if (worker.joinable()) worker.join();
     }
-    void add(const fs::path& root, std::string id, std::chrono::seconds interval) {
-        if (!validRoot(root, id)) return;
+    // Publish only after the scan worker has been admitted. A rejected
+    // presentation registration leaves the periodic schedule unchanged.
+    Status add(const fs::path& root, std::string id, std::chrono::seconds interval) {
+        if (!validRoot(root, id)) return Status::unavailable;
         interval = std::max(interval, std::chrono::seconds(1));
         std::lock_guard lock(mutex);
+        if (stopping) return Status::unavailable;
+        if (!worker.joinable()) worker = std::thread([this] { work(); });
         if (const auto found = registrations.find(root); found != registrations.end()) {
-            if (found->second.id == id) return;
-            found->second = {std::move(id), interval, std::chrono::steady_clock::now()};
+            if (found->second.id != id)
+                found->second = {std::move(id), interval, std::chrono::steady_clock::now()};
+            else if (found->second.watching) return Status::active;
         } else {
             // Stale roots are pruned before accepting more registrations. The
             // hard bound prevents repeated opens of arbitrary paths from growing
@@ -559,19 +574,21 @@ public:
                 for (auto it = registrations.begin(); it != registrations.end();) {
                     if (!validRoot(it->first, it->second.id)) it = registrations.erase(it); else ++it;
                 }
-                if (registrations.size() >= 128) return;
+                if (registrations.size() >= 128) return Status::unavailable;
             }
             registrations.emplace(root, Registration{std::move(id), interval, std::chrono::steady_clock::now()});
         }
-        std::vector<fs::path> content;
-        for (auto name : sections) if (std::string_view(name) != "Deleted") content.emplace_back(name);
-        const auto expected = registrations.at(root).id;
-        try { iiFileProvider::native::Presentation::watch(root, content, std::chrono::seconds(2),
-            [root, expected] { return validRoot(root, expected); }); }
-        catch (const std::exception &error) { std::clog << "iiSocietyContainer: presentation intake registration failed: " << error.what() << '\n'; }
         ++revision;
-        if (!worker.joinable()) worker = std::thread([this] { work(); });
         changed.notify_all();
+        auto& registration = registrations.at(root);
+        try {
+            std::vector<fs::path> content;
+            for (auto name : sections) if (std::string_view(name) != "Deleted") content.emplace_back(name);
+            iiFileProvider::native::Presentation::watch(root, content, std::chrono::seconds(2),
+                [root, expected = registration.id] { return validRoot(root, expected); });
+            registration.watching = true;
+            return Status::active;
+        } catch (...) { return Status::maintenanceOnly; }
     }
 };
 }
@@ -584,6 +601,7 @@ StorageMaintenance::Report StorageMaintenance::runOnce(const fs::path& root, std
         if (!node) { report.errors.emplace_back("Cannot identify storage directory."); return report; }
         Scan(root, std::string(identifier), *node, report).run();
     } catch (const std::exception& error) { report.errors.push_back(error.what()); }
+      catch (...) { report.errors.emplace_back("Storage maintenance failed."); }
     return report;
 }
 StorageMaintenance::Report StorageMaintenance::runProviderSnapshotsOnce(const fs::path& root, std::string_view identifier) {
@@ -594,10 +612,21 @@ StorageMaintenance::Report StorageMaintenance::runProviderSnapshotsOnce(const fs
         if (!node) { report.errors.emplace_back("Cannot identify storage directory."); return report; }
         Scan(root, std::string(identifier), *node, report).providerSnapshots();
     } catch (const std::exception& error) { report.errors.push_back(error.what()); }
+      catch (...) { report.errors.emplace_back("Snapshot maintenance failed."); }
     return report;
 }
+// Keep the existing process-owned worker and contain even initial thread
+// creation errors here. An unavailable registration can be submitted again.
+StorageMaintenance::MonitorStatus StorageMaintenance::tryMonitor(
+        const fs::path& root, std::string identifier, std::chrono::seconds interval) noexcept {
+    try {
+        static Monitor monitor;
+        return monitor.add(root, std::move(identifier), interval);
+    } catch (...) { return MonitorStatus::unavailable; }
+}
+// Preserve the original exported entry point for hosts that do not need a
+// status. A missing presentation watcher cannot undo a successful drive open.
 void StorageMaintenance::monitor(const fs::path& root, std::string identifier, std::chrono::seconds interval) {
-    static Monitor monitor;
-    monitor.add(root, std::move(identifier), interval);
+    (void)tryMonitor(root, std::move(identifier), interval);
 }
 }

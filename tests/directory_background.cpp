@@ -12,6 +12,24 @@
 
 class DirectoryBackgroundTests final {
 public:
+    // The watcher retires before delivery. The handler may release its owner
+    // while unwinding and must never prevent a different model from finishing.
+    void retiringReceiverDoesNotInterruptOtherModels() {
+        auto first=std::make_unique<QObject>();
+        QObject other;
+        int accepted=0;
+        iiSocietyContainer::detail::directoryBackground(first.get(), [] { return 1; },
+            [&](int count) { accepted+=count; first.reset(); throw 8; });
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (first && elapsed.elapsed()<5000) { QCoreApplication::processEvents(); QThread::msleep(1); }
+        CTEST_CHECK(!first);
+        iiSocietyContainer::detail::directoryBackground(&other, [] { return 2; },
+            [&](int count) { accepted+=count; });
+        elapsed.restart();
+        while (accepted<3 && elapsed.elapsed()<5000) { QCoreApplication::processEvents(); QThread::msleep(1); }
+        CTEST_COMPARE(accepted,3);
+    }
     // Retain the same owner and pool across a failed disk operation, a
     // throwing notification and a successful operation. Every completion
     // must run exactly once on the receiver thread.
@@ -62,6 +80,7 @@ int main(int argc,char **argv) {
     }
     society_ctest::CTestRunner runner;
     DirectoryBackgroundTests test;
+    runner.run("retiringReceiverDoesNotInterruptOtherModels", [&] { test.retiringReceiverDoesNotInterruptOtherModels(); });
     runner.run("failedJobsDoNotBlockTheNextListing", [&] { test.failedJobsDoNotBlockTheNextListing(); });
     runner.run("applicationWaitsForDetachedViewWork", [&] { test.applicationWaitsForDetachedViewWork(); });
     return runner.result();

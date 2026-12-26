@@ -1,10 +1,12 @@
 import json
 import importlib.util
 import select
+import os
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 tool = Path(sys.argv[1]).resolve()
@@ -60,6 +62,29 @@ with tempfile.TemporaryDirectory(prefix="maintenance-cli-", suffix=".societycont
                               stdout=subprocess.PIPE)
     assert rejected.returncode == 1 and json.loads(rejected.stdout)["errors"]
     if sys.platform != "win32":
+        # The first report cannot be delivered. A later maintenance cycle must
+        # still run, and SIGTERM must be the caller's normal shutdown path.
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            detached = subprocess.Popen(command + ["--watch", "--interval-seconds", "1"],
+                                        stdout=writer, restore_signals=True)
+        finally:
+            os.close(writer)
+        try:
+            for suffix in ("first", "later"):
+                marker = root / (".society-write-" + suffix)
+                marker.write_text("temporary", encoding="utf-8")
+                deadline = time.monotonic() + 5
+                while marker.exists() and detached.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.025)
+                assert not marker.exists() and detached.poll() is None, ("lost watcher", detached.returncode)
+            detached.send_signal(signal.SIGTERM)
+            assert detached.wait(timeout=3) == 0
+        finally:
+            if detached.poll() is None:
+                detached.kill()
+                detached.wait()
         process = subprocess.Popen(command + ["--watch", "--interval-seconds", "1"],
                                    stdout=subprocess.PIPE, text=True)
         try:

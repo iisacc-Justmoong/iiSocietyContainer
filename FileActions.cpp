@@ -17,6 +17,29 @@
 
 namespace iiSocietyContainer {
 namespace {
+// Each direct notification can synchronously change the selection, destroy
+// the menu or throw. Only the owner-thread lifetime guard survives delivery.
+template<class Notify>
+bool observeAction(FileActions *owner, Notify &&notify) noexcept {
+    const QPointer<FileActions> live(owner);
+    try { notify(); }
+    catch (...) { /* The operation's result was published before notification. */ }
+    return !live.isNull();
+}
+
+// Snapshot all three values before changed() can initiate another request.
+// A receiver failure cannot suppress the next distinct result notification.
+void announceResult(FileActions *owner, QString source, QString path, QString error) {
+    if (!observeAction(owner, [&] { emit owner->changed(); })) return;
+    if (!observeAction(owner, [&] { emit owner->operationFinished(source, path, error); })) return;
+    if (error.isEmpty()) {
+        observeAction(owner, [&] { emit owner->completed(path); });
+        return;
+    }
+    if (!path.isEmpty() && !observeAction(owner, [&] { emit owner->partiallyCompleted(path, error); })) return;
+    observeAction(owner, [&] { emit owner->failed(error); });
+}
+
 // A native iiGUI window may coexist with only QCoreApplication. Qt owns
 // its clipboard on the GUI thread, and may return null even on that thread.
 QClipboard *availableClipboard() {
@@ -78,16 +101,20 @@ public:
             QString argument, QStringList sources)
         : QObject(QCoreApplication::instance()), m_owner(owner), m_id(id), m_operation(operation),
           m_source(std::move(source)), m_argument(std::move(argument)), m_sources(std::move(sources)) {}
-    void start() {
+    void start() try {
         if (m_operation == Paste || m_operation == Rename || m_operation == Trash || m_operation == Remove
             || m_operation == Restore || m_operation == RestoreTo) { execute(); return; }
         auto *download = new StorageDirectoryModel(this);
         connect(download, &StorageDirectoryModel::activated, this, [this] { execute(); });
         connect(download, &StorageDirectoryModel::downloadFailed, this, [this](const QString &error) { finish({}, error); });
         download->openPath(m_source, true);
+    } catch (...) {
+        finish({}, tr("The selected item could not be prepared."));
     }
 private:
-    void execute() {
+    // Once dispatched, never submit a replacement operation automatically.
+    // A failed handoff may already have changed the underlying file.
+    void execute() try {
         if (m_started || m_done) return;
         m_started = true;
         if (m_operation == Clipboard || m_operation == Share) {
@@ -123,14 +150,18 @@ private:
             return result;
             } catch (const std::exception &error) {
                 return FileOperations::Result{{}, QString::fromUtf8(error.what())};
+            } catch (...) {
+                return FileOperations::Result{{}, FileActions::tr("The file operation was interrupted. Check the file before retrying.")};
             }
         }));
+    } catch (...) {
+        finish({}, tr("The file operation was interrupted. Check the file before retrying."));
     }
     void finish(const QString &path, const QString &error) {
         if (m_done) return;
         m_done = true;
-        if (m_owner) m_owner->finish(m_id, m_operation, m_source, path, error);
         deleteLater();
+        if (m_owner) m_owner->finish(m_id, m_operation, m_source, path, error);
     }
     QPointer<FileActions> m_owner;
     quint64 m_id;
@@ -142,7 +173,9 @@ private:
 
 FileActions::FileActions(QObject *parent) : QObject(parent) {
     if (auto *clipboard = availableClipboard())
-        connect(clipboard, &QClipboard::dataChanged, this, &FileActions::clipboardChanged);
+        connect(clipboard, &QClipboard::dataChanged, this, [this] {
+            observeAction(this, [&] { emit clipboardChanged(); });
+        });
 }
 FileActions::~FileActions() = default;
 void FileActions::setPath(const QString &path) {
@@ -151,9 +184,9 @@ void FileActions::setPath(const QString &path) {
     const auto epoch = ++m_pathEpoch;
     m_editable = false;
     m_inDeleted = false;
-    emit pathChanged();
-    emit eligibilityChanged();
-    if (path.isEmpty()) return;
+    if (!observeAction(this, [&] { emit pathChanged(); }) || epoch != m_pathEpoch) return;
+    if (!observeAction(this, [&] { emit eligibilityChanged(); }) || epoch != m_pathEpoch) return;
+    if (m_path.isEmpty()) return;
     auto *watcher = new QFutureWatcher<PathCapabilities>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, epoch] {
         const auto capabilities = detail::publishedResult(watcher->future()).value_or(PathCapabilities{});
@@ -161,16 +194,21 @@ void FileActions::setPath(const QString &path) {
         if (epoch != m_pathEpoch) return;
         m_editable = capabilities.editable;
         m_inDeleted = capabilities.inDeleted;
-        emit eligibilityChanged();
+        observeAction(this, [&] { emit eligibilityChanged(); });
     });
-    watcher->setFuture(QtConcurrent::run(inspectionPool(), [path] {
-        try {
-            const auto drive = FileOperations::containingDrive(path);
-            if (!drive) return PathCapabilities{};
-            return PathCapabilities{FileOperations(*drive).editable(path),
-                path.startsWith(drive->sectionPath(StoreSection::Deleted) + '/')};
-        } catch (const std::exception &) { return PathCapabilities{}; }
-    }));
+    try {
+        watcher->setFuture(QtConcurrent::run(inspectionPool(), [path = m_path] {
+            try {
+                const auto drive = FileOperations::containingDrive(path);
+                if (!drive) return PathCapabilities{};
+                return PathCapabilities{FileOperations(*drive).editable(path),
+                    path.startsWith(drive->sectionPath(StoreSection::Deleted) + '/')};
+            } catch (...) { return PathCapabilities{}; }
+        }));
+    } catch (...) {
+        // The selection remains ineligible until a successful inspection.
+        watcher->deleteLater();
+    }
 }
 bool FileActions::busyForPath(const QString &path) const {
     if (path.isEmpty()) return false;
@@ -198,13 +236,16 @@ void FileActions::copyFiles(const QStringList &paths) {
 void FileActions::copyPath() {
     if (m_path.isEmpty()) return;
     if (auto *clipboard = availableClipboard()) {
-        clipboard->setText(m_path);
+        const QPointer<FileActions> owner(this);
+        const auto path = m_path;
+        clipboard->setText(path);
+        if (!owner) return;
         m_status = tr("Path copied.");
         m_error.clear();
     } else {
         m_status = m_error = tr("The clipboard is unavailable.");
     }
-    emit changed();
+    observeAction(this, [&] { emit changed(); });
 }
 void FileActions::copy() { begin(Clipboard, m_path); }
 void FileActions::duplicate() { begin(Duplicate, m_path); }
@@ -227,16 +268,21 @@ void FileActions::begin(Operation operation, const QString &source, const QStrin
     if (source.isEmpty() || busyForPath(source) || m_operations.size() >= 128) {
         m_error = source.isEmpty() ? tr("Select a file first.") : busyForPath(source)
             ? tr("An operation on this item is already in progress.") : tr("Too many file operations are pending.");
-        m_status = m_error; emit changed(); emit operationFinished(source, {}, m_error); emit failed(m_error); return;
+        m_status = m_error;
+        announceResult(this, source, {}, m_error);
+        return;
     }
     const auto id = ++m_nextOperation;
+    // source may alias m_path. Own the complete request before notifying
+    // the menu so a new selection can never redirect an accepted deletion.
+    const QPointer<Request> request = new Request(this, id, operation, source, argument, sources);
     m_operations.insert(id, source);
     m_error.clear();
     m_status = operation == Trash ? tr("Moving to Deleted…") : operation == Remove ? tr("Removing from Deleted…")
         : operation == Restore || operation == RestoreTo ? tr("Putting back…")
         : operation == Duplicate || operation == Paste ? tr("Copying…") : tr("Preparing the selected item…");
-    emit changed();
-    (new Request(this, id, operation, source, argument, sources))->start();
+    observeAction(this, [&] { emit changed(); });
+    if (request) request->start();
 }
 void FileActions::finish(quint64 id, Operation operation, const QString &source, const QString &path, const QString &error) {
     if (!m_operations.remove(id)) return;
@@ -246,13 +292,7 @@ void FileActions::finish(quint64 id, Operation operation, const QString &source,
         : operation == Trash ? tr("Moved to Deleted. Put it back to restore its original location.")
         : operation == Restore ? tr("Returned to its original location.") : operation == RestoreTo ? tr("Returned to the selected folder.")
         : operation == Share ? tr("Choose a sharing destination.") : tr("Done.");
-    emit changed();
-    emit operationFinished(source, path, error);
-    if (error.isEmpty()) emit completed(path);
-    else {
-        if (!path.isEmpty()) emit partiallyCompleted(path, error);
-        emit failed(error);
-    }
+    announceResult(this, source, path, error);
 }
 #ifndef Q_OS_MACOS
 bool FileActions::sharingAvailable() { return false; }

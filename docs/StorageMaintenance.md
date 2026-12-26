@@ -161,3 +161,17 @@ Leased private model jobs use `.society-runtime/tmp/.society-model-merge-<UUID>`
 `iiSocietyContainer.maintenance`는 현재 저장소와 이전 위치, 잠금 충돌, 다른 UUID, 알 수 없는 이름과 자식, 심볼릭 링크 및 객체 이력 보존을 확인한다. `iiSocietyContainer.maintenance_cli`는 단독 정리에서 다른 유지보수 대상을 보존하는지 검사한다. 두 검사는 `resources/test-workspaces/`의 격리된 임시 데이터만 사용한다.
 
 Python 소비자는 설치된 `storage_maintenance.StorageMaintenance`의 `cleanup_provider_snapshots(root, identifier)`를 사용할 수 있다. 이 인터페이스는 네이티브 도구를 호출하므로 같은 식별자와 잠금 정책을 적용하며, 실행 실패나 오류 보고서를 `StorageMaintenanceError`로 전달한다. 다른 Python 저장소 구현이나 별도 정리 정책은 만들지 않는다.
+
+## 감시 등록과 출력의 개별 실패
+
+- `StorageMaintenance::tryMonitor`는 `active`, `maintenanceOnly`, `unavailable` 중 하나를 반환한다. 각각 정기 정리와 미리보기 감시 등록, 정기 정리만 등록, 정기 정리 등록 실패를 뜻한다. 이 값은 호출 시점의 등록 상태이다. 각 정리 결과가 필요하면 `runOnce`의 보고서를 사용한다.
+- 미리보기 감시 한도에 도달해도 정리 일정은 유지된다. 여유가 생기면 같은 경로와 식별자로 다시 등록해 미리보기 감시를 복구할 수 있다. 기존 `monitor` 진입점도 이 동작을 따르며 라이브러리는 호스트의 진단 스트림에 직접 기록하지 않는다.
+- 데스크톱 도구는 iiSDKCore의 [출력 스트림 API](../../iiSDKCore/docs/io.md)를 사용한다. `--watch`의 보고서 수신자가 연결을 닫아도 다음 주기에 새 정리를 진행한다. 이전 보고서 전송이나 같은 정리를 즉시 반복하지 않는다. 경로·식별자 검증 오류와 정리 자체의 오류는 기존처럼 종료 코드 1을 반환한다. `--once`에서 보고서 출력에 실패하면 코드 1, 인수 오류는 코드 2이다.
+- `iiSocietyContainer.maintenance`는 미리보기 감시 한도를 채운 상태에서 정리와 재등록을 확인한다. `iiSocietyContainer.maintenance_cli`는 임시 컨테이너에서 첫 보고서를 읽기 전에 파이프를 닫고 다음 주기의 파일 정리와 종료 신호 처리를 확인한다.
+
+---
+수정: Codex (GPT-6) · 2026-12-26 02:30 KST · 정리 감시와 미리보기 접수 상태, 출력 단절 후의 정리 주기 및 종료 조건을 기록한다.
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-26T02:30:52+09:00 | 정리 감시와 미리보기 접수 상태, 출력 단절 후의 정리 주기 및 종료 조건을 기록한다.

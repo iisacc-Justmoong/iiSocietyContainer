@@ -38,7 +38,10 @@ template<class Work,class Done> void directoryBackground(QObject *owner,Work wor
         auto value=publishedResult(watcher->future());
         watcher->deleteLater();
         try { done(value ? std::move(*value) : std::move(failure)); }
-        catch (...) { qInfo("Directory background completion failed"); }
+        catch (...) {
+            // The notification is already consumed. Avoid touching the model
+            // or writing to the caller's potentially disconnected log pipe.
+        }
     });
     watcher->setFuture(QtConcurrent::run(directoryPool(owner),std::move(work)));
 }

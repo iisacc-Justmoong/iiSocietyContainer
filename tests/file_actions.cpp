@@ -20,10 +20,56 @@
 #include <QTemporaryDir>
 #include "../src/DeletedOrigins.h"
 #include <filesystem>
+#include <memory>
 #include <optional>
 using namespace iiSocietyContainer;
 class FileActionsTests : public QObject {
 public:
+    // The item selected when a request is admitted must remain its target,
+    // even if menu listeners change the selection, close or throw.
+    void receiverFailuresPreserveTheAcceptedTarget() {
+        FileActions actions;
+        society_ctest::SignalRecorder finished(&actions, &FileActions::operationFinished);
+        society_ctest::SignalRecorder failed(&actions, &FileActions::failed);
+        society_ctest::SignalRecorder completed(&actions, &FileActions::completed);
+        connect(&actions, &FileActions::operationFinished, this, [] { throw 4; });
+        const auto throwing = connect(&actions, &FileActions::changed, this, [] { throw 5; });
+        bool escaped = false;
+        try { actions.remove(); } catch (...) { escaped = true; }
+        CTEST_CHECK(!escaped && !actions.busy() && failed.size() == 1 && finished.size() == 1);
+        disconnect(throwing);
+        QTemporaryDir temp(QDir::tempPath() + "/action-observers-XXXXXX.societycontainer");
+        CTEST_CHECK(temp.isValid() && SocietyDrive::create(temp.path()));
+        const auto admitted = temp.filePath("Deleted/admitted.txt");
+        const auto other = temp.filePath("Deleted/other.txt");
+        const auto detached = temp.filePath("Deleted/detached.txt");
+        for (const auto &path : {admitted, other, detached}) {
+            QFile file(path);
+            CTEST_CHECK(file.open(QIODevice::WriteOnly) && file.write("asset") == 5);
+        }
+        actions.setPath(admitted);
+        connect(&actions, &FileActions::changed, this, [&] {
+            if (actions.busy()) actions.setPath(other);
+            throw 6;
+        });
+        actions.remove();
+        CTEST_WAIT_VERIFY(!actions.busy(), 15000);
+        CTEST_CHECK(finished.size() == 2 && completed.size() == 1 && failed.size() == 1);
+        CTEST_COMPARE(finished.at(1).at(0).toString(), admitted);
+        CTEST_CHECK(!QFileInfo::exists(admitted) && QFileInfo::exists(other));
+
+        auto closing = std::make_unique<FileActions>();
+        closing->setPath(detached);
+        connect(closing.get(), &FileActions::changed, this, [&] { closing.reset(); throw 7; });
+        closing->remove();
+        CTEST_CHECK(!closing);
+        CTEST_WAIT_VERIFY(!QFileInfo::exists(detached), 15000);
+        auto selecting = std::make_unique<FileActions>();
+        connect(selecting.get(), &FileActions::pathChanged, this, [&] { selecting.reset(); });
+        selecting->setPath(other);
+        CTEST_CHECK(!selecting && QFileInfo::exists(other));
+    }
+
     void pathCapabilitiesFollowTheCurrentSelection() {
         QTemporaryDir temp(QDir::tempPath() + "/file-access-XXXXXX.societycontainer"); CTEST_CHECK(temp.isValid());
         CTEST_CHECK(SocietyDrive::create(temp.path()));
@@ -367,6 +413,7 @@ int main(int argc, char** argv)
     QGuiApplication application(argc, argv);
     society_ctest::CTestRunner runner(argc == 2 ? argv[1] : "");
     FileActionsTests tests;
+    runner.run("receiverFailuresPreserveTheAcceptedTarget", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.receiverFailuresPreserveTheAcceptedTarget(); });
     runner.run("pathCapabilitiesFollowTheCurrentSelection", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.pathCapabilitiesFollowTheCurrentSelection(); });
     runner.run("unrelatedDeletesAreAcceptedAndCompleteWhileAnotherItemIsBusy", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.unrelatedDeletesAreAcceptedAndCompleteWhileAnotherItemIsBusy(); });
     runner.run("closingAnAdapterDoesNotCancelAnAcceptedRemoval", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.closingAnAdapterDoesNotCancelAnAcceptedRemoval(); });

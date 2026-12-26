@@ -5,10 +5,31 @@
 #include <QElapsedTimer>
 #include <algorithm>
 #include <array>
+#include <memory>
 
 using namespace iiSocietyContainer;
 class ContainerAliasTests {
 public:
+    // Observers see committed values. Failure, including destruction while
+    // reporting the event, must leave a subsequent update independently usable.
+    void subscriberFailureDoesNotUndoTheSnapshot() {
+        auto container = std::make_unique<Container>();
+        QObject context;
+        int delivered = 0;
+        QObject::connect(container.get(), &Container::stateChanged, &context, [&] { ++delivered; throw 41; });
+        QObject::connect(container.get(), &Container::refreshRequested, &context, [&] {
+            container.reset();
+            throw std::runtime_error("observer closed");
+        });
+        container->synchronize("first", "/fixture", {}, true);
+        container->setQuery("term");
+        container->synchronize("second", "/next", {}, false, "offline");
+        CTEST_CHECK(delivered == 3 && container->revision() == 2 && container->query() == "term");
+        CTEST_COMPARE(container->callbackFailureCount(), 3ULL);
+        CTEST_CHECK(container->containerId() == "second" && !container->available());
+        container->refresh();
+        CTEST_CHECK(!container);
+    }
     void repeatedSnapshotsKeepRevisionAndChangedInputsAreStillValidated() {
         Container container; QVariantList rows;
         for (int i=0; i<2000; ++i) rows.append(QVariantMap{{"containerId","perf"},
@@ -108,6 +129,7 @@ int main(int argc, char** argv)
     QCoreApplication application(argc, argv);
     society_ctest::CTestRunner runner;
     ContainerAliasTests tests;
+    runner.run("subscriberFailureDoesNotUndoTheSnapshot", [&] { tests.subscriberFailureDoesNotUndoTheSnapshot(); });
     runner.run("repeatedSnapshotsKeepRevisionAndChangedInputsAreStillValidated", [&] { tests.repeatedSnapshotsKeepRevisionAndChangedInputsAreStillValidated(); });
     runner.run("stateIsAnAliasSnapshotAndDoesNotProbeOrCreateStorage", [&] { tests.stateIsAnAliasSnapshotAndDoesNotProbeOrCreateStorage(); });
     runner.run("aliasesFromAnotherContainerAreNeverAccepted", [&] { tests.aliasesFromAnotherContainerAreNeverAccepted(); });

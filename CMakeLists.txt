@@ -178,8 +178,10 @@ get_filename_component(society_core_metatypes_name "${society_core_metatypes}" N
 install(FILES "${society_core_metatypes}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/metatypes")
 target_sources(iiSocietyContainer INTERFACE
     "$<INSTALL_INTERFACE:$<$<BOOL:$<TARGET_PROPERTY:QT_CONSUMES_METATYPES>>:$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}/metatypes/${society_core_metatypes_name}>>")
-if(IISOCIETYCONTAINER_BUILD_GUI)
+if(IISOCIETYCONTAINER_BUILD_GUI OR NOT CMAKE_CROSSCOMPILING)
     find_package(iiSDKCore 0.20 CONFIG REQUIRED COMPONENTS Runtime)
+endif()
+if(IISOCIETYCONTAINER_BUILD_GUI)
     find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Gui Concurrent Quick)
     # Qt 6.8 still advertises AGL, which recent macOS SDKs have removed.
     if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -264,7 +266,7 @@ endif()
 
 if(NOT CMAKE_CROSSCOMPILING)
     add_executable(iiSocietyContainerMaintenanceTool tools/maintenance.cpp)
-    target_link_libraries(iiSocietyContainerMaintenanceTool PRIVATE iiSocietyContainer::Maintenance)
+    target_link_libraries(iiSocietyContainerMaintenanceTool PRIVATE iiSocietyContainer::Maintenance iiSDKCore::Runtime)
     set_target_properties(iiSocietyContainerMaintenanceTool PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
     if(APPLE)
         set_property(TARGET iiSocietyContainerMaintenanceTool PROPERTY INSTALL_RPATH "@executable_path/../${CMAKE_INSTALL_LIBDIR}")
@@ -416,7 +418,7 @@ endif()
 
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_executable(iiSocietyContainerMaintenanceTests tests/maintenance.cpp)
-    target_link_libraries(iiSocietyContainerMaintenanceTests PRIVATE iiSocietyContainer::Maintenance iiFileProvider::Temporary)
+    target_link_libraries(iiSocietyContainerMaintenanceTests PRIVATE iiSocietyContainer::Maintenance iiFileProvider::Temporary iiFileProvider::Native)
     add_test(NAME iiSocietyContainer.maintenance COMMAND ${_society_test_runner} $<TARGET_FILE:iiSocietyContainerMaintenanceTests> @WORK@)
     set_tests_properties(iiSocietyContainer.maintenance PROPERTIES TIMEOUT 30)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -526,7 +528,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         set_target_properties(iiSocietyContainerFileActionsTests PROPERTIES AUTOMOC ON)
         add_test(NAME iiSocietyContainer.file_actions COMMAND ${_society_test_runner} $<TARGET_FILE:iiSocietyContainerFileActionsTests>)
         set_tests_properties(iiSocietyContainer.file_actions PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        foreach(_case IN ITEMS renameChangesOnlyLetterCaseOnCaseInsensitiveStorage renameMovesModelPackagesAndKeepsTrackedChildren)
+        foreach(_case IN ITEMS receiverFailuresPreserveTheAcceptedTarget renameChangesOnlyLetterCaseOnCaseInsensitiveStorage renameMovesModelPackagesAndKeepsTrackedChildren)
             add_test(NAME "iiSocietyContainer.file_actions.${_case}" COMMAND ${_society_test_runner}
                 $<TARGET_FILE:iiSocietyContainerFileActionsTests> "${_case}")
             set_tests_properties("iiSocietyContainer.file_actions.${_case}" PROPERTIES

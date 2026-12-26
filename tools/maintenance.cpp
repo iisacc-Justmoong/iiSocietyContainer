@@ -1,7 +1,8 @@
 #include <StorageMaintenance.h>
+#include <iiSDKCore/IO/StreamOutput.h>
 #include <charconv>
 #include <csignal>
-#include <iostream>
+#include <sstream>
 #include <thread>
 
 namespace {
@@ -17,13 +18,17 @@ std::string escaped(std::string_view input) {
     }
     output += '"'; return output;
 }
-void output(const iiSocietyContainer::StorageMaintenance::Report& report) {
-    std::cout << "{\"tempRemoved\":" << report.tempRemoved << ",\"logsRemoved\":" << report.logsRemoved
+// A report is one message. The watcher's schedule and file leases do not
+// depend on its consumer remaining connected, and a scan is never replayed.
+bool output(const iiSocietyContainer::StorageMaintenance::Report& report) {
+    std::ostringstream frame;
+    frame << "{\"tempRemoved\":" << report.tempRemoved << ",\"logsRemoved\":" << report.logsRemoved
         << ",\"cacheRemoved\":" << report.cacheRemoved << ",\"bytesRemoved\":" << report.bytesRemoved
         << ",\"skippedBusy\":" << report.skippedBusy << ",\"errors\":[";
     bool first = true;
-    for (const auto& error : report.errors) { if (!first) std::cout << ','; first = false; std::cout << escaped(error); }
-    std::cout << "]}\n" << std::flush;
+    for (const auto& error : report.errors) { if (!first) frame << ','; first = false; frame << escaped(error); }
+    frame << "]}\n";
+    return frame && ii::io::write_stream(stdout, frame.view()).has_value();
 }
 }
 int main(int argc, char** argv) {
@@ -31,7 +36,10 @@ int main(int argc, char** argv) {
     std::string identifier;
     bool once = false, watch = false, providerSnapshotsOnly = false;
     int interval = 300;
-    const auto usage = [] { std::cerr << "Usage: iiSocietyContainerMaintenanceTool --root <absolute directory> --identifier <UUID> --once|--watch [--provider-snapshots-only] [--interval-seconds <1..86400>]\n"; return 2; };
+    const auto usage = [] {
+        (void)ii::io::write_stream(stderr, "Usage: iiSocietyContainerMaintenanceTool --root <absolute directory> --identifier <UUID> --once|--watch [--provider-snapshots-only] [--interval-seconds <1..86400>]\n");
+        return 2;
+    };
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument(argv[i]);
         if (argument == "--once") { if (once) return usage(); once = true; }
@@ -53,8 +61,9 @@ int main(int argc, char** argv) {
         const auto report = providerSnapshotsOnly
             ? iiSocietyContainer::StorageMaintenance::runProviderSnapshotsOnce(root, identifier)
             : iiSocietyContainer::StorageMaintenance::runOnce(root, identifier);
-        output(report);
-        if (once || !report.errors.empty()) return report.errors.empty() ? 0 : 1;
+        const bool delivered = output(report);
+        if (!report.errors.empty()) return 1;
+        if (once) return delivered ? 0 : 1;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(interval);
         while (!stopped && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     } while (!stopped);

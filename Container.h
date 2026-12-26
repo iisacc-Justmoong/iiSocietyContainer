@@ -36,7 +36,10 @@ public:
     QVariantList recentFiles() const;
     QVariantList recentPublished() const;
     QVariantList generationHistory() const;
-    Q_INVOKABLE void refresh() { emit refreshRequested(); }
+    // Signals run on the owner thread. A failed direct observer does not
+    // invalidate an accepted snapshot or prevent the next refresh.
+    Q_INVOKABLE void refresh();
+    [[nodiscard]] quint64 callbackFailureCount() const noexcept;
     // Binding adapter ingress, deliberately not invokable by application QML.
     void synchronize(QString id, QString root, QVariantList aliases, bool available,
                      QString error = {});
